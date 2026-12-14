@@ -13,15 +13,15 @@
 
                 <TextBlock Text="Тип проживающего" FontSize="12" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
                 <ComboBox x:Name="TypeCombo" SelectedIndex="0" Margin="0,0,0,12">
-                    <ComboBoxItem Content="full_time"/>
-                    <ComboBoxItem Content="part_time"/>
-                    <ComboBoxItem Content="external"/>
+                    <ComboBoxItem Content="Очное обучение" Tag="full_time"/>
+                    <ComboBoxItem Content="Заочное обучение" Tag="part_time"/>
+                    <ComboBoxItem Content="Стороннее лицо" Tag="external"/>
                 </ComboBox>
 
                 <TextBlock Text="Единица расчета" FontSize="12" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
                 <ComboBox x:Name="UnitCombo" SelectedIndex="0" Margin="0,0,0,12">
-                    <ComboBoxItem Content="month"/>
-                    <ComboBoxItem Content="day"/>
+                    <ComboBoxItem Content="В месяц" Tag="month"/>
+                    <ComboBoxItem Content="В сутки" Tag="day"/>
                 </ComboBox>
 
                 <TextBlock Text="Плата за наём (руб.)" FontSize="12" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>

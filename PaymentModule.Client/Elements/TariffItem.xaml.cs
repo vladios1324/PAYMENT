@@ -9,17 +9,44 @@ public partial class TariffItem : UserControl
 {
     private readonly TariffModel _tariff;
     private readonly Func<Task> _onChanged;
+    private readonly Action _onSelectionChanged;
 
-    public TariffItem(TariffModel tariff, bool canManage, Func<Task> onChanged)
+    public uint TariffId => _tariff.Id;
+
+    public bool IsSelected
+    {
+        get => SelectCheck.IsChecked == true;
+        set => SelectCheck.IsChecked = value;
+    }
+
+    public TariffItem(TariffModel tariff, bool canManage, Func<Task> onChanged, Action onSelectionChanged)
     {
         InitializeComponent();
         _tariff = tariff;
         _onChanged = onChanged;
+        _onSelectionChanged = onSelectionChanged;
 
-        TitleText.Text = $"#{tariff.Id} — {tariff.CategoryName}";
-        MetaText.Text = $"Тип: {tariff.ResidentType} | Ед.: {tariff.BillingUnit} | Наём: {tariff.RentAmount:N2} ₽ | Коммун.: {tariff.UtilitiesAmount:N2} ₽";
+        var typeLabel = tariff.ResidentType switch
+        {
+            "full_time" => "Очное обучение",
+            "part_time" => "Заочное обучение",
+            "external" => "Стороннее лицо",
+            _ => tariff.ResidentType
+        };
+
+        var unitLabel = tariff.BillingUnit == "day" ? "в сутки" : "в месяц";
+
+        TitleText.Text = tariff.CategoryName;
+        MetaText.Text = $"Категория: {typeLabel} | Расчет: {unitLabel} | Наём: {tariff.RentAmount:N2} ₽ | Коммунальные: {tariff.UtilitiesAmount:N2} ₽";
         PriceText.Text = tariff.IsFree ? "Бесплатно" : $"{tariff.TotalAmount:N2} ₽";
+
+        SelectCheck.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
         DeleteBtn.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SelectCheck_Click(object sender, RoutedEventArgs e)
+    {
+        _onSelectionChanged();
     }
 
     private async void DeleteBtn_Click(object sender, RoutedEventArgs e)

@@ -29,16 +29,39 @@
         </Border>
 
         <DockPanel Grid.Column="1" Margin="20">
-            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <Button x:Name="ActionBtn" Content="Добавить" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="ActionBtn_Click"/>
-                    <Button Content="Обновить" Style="{StaticResource SecondaryBtn}" Click="RefreshBtn_Click"/>
-                </StackPanel>
-                <StackPanel>
-                    <TextBlock x:Name="SectionTitle" FontSize="20" FontWeight="Bold" Foreground="{StaticResource TextPrimary}"/>
-                    <TextBlock x:Name="SummaryText" FontSize="13" Foreground="{StaticResource TextSecondary}" Margin="0,4,0,0"/>
-                </StackPanel>
-            </DockPanel>
+            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                <DockPanel Margin="0,0,0,10">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="ActionBtn" Content="Добавить" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="ActionBtn_Click"/>
+                        <Button Content="Обновить" Style="{StaticResource SecondaryBtn}" Click="RefreshBtn_Click"/>
+                    </StackPanel>
+                    <StackPanel>
+                        <TextBlock x:Name="SectionTitle" FontSize="20" FontWeight="Bold" Foreground="{StaticResource TextPrimary}"/>
+                        <TextBlock x:Name="SummaryText" FontSize="13" Foreground="{StaticResource TextSecondary}" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </DockPanel>
+
+                <DockPanel Margin="0,0,0,8">
+                    <Button x:Name="ClearSearchBtn" DockPanel.Dock="Right" Content="Сбросить" Style="{StaticResource SecondaryBtn}" Margin="8,0,0,0" Click="ClearSearchBtn_Click"/>
+                    <TextBlock DockPanel.Dock="Left" Text="Поиск:" VerticalAlignment="Center" FontSize="13" Foreground="{StaticResource TextSecondary}" Margin="0,0,8,0"/>
+                    <TextBox x:Name="SearchBox" VerticalContentAlignment="Center" Padding="8,6" TextChanged="SearchBox_TextChanged"/>
+                </DockPanel>
+
+                <Border x:Name="BulkPanel" Background="White" BorderBrush="{StaticResource BorderBrushMain}" BorderThickness="1" CornerRadius="8" Padding="10,8" Visibility="Collapsed">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="BulkVerifyBtn" Content="Подтвердить выбранные" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Visibility="Collapsed" Click="BulkVerifyBtn_Click"/>
+                            <Button x:Name="BulkEnableBtn" Content="Активировать выбранных" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Visibility="Collapsed" Click="BulkEnableBtn_Click"/>
+                            <Button x:Name="BulkDisableBtn" Content="Отключить выбранных" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Visibility="Collapsed" Click="BulkDisableBtn_Click"/>
+                            <Button x:Name="BulkDeleteBtn" Content="Удалить выбранные" Style="{StaticResource DangerBtn}" Visibility="Collapsed" Click="BulkDeleteBtn_Click"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <CheckBox x:Name="SelectAllCheck" Content="Выбрать все" VerticalAlignment="Center" Click="SelectAllCheck_Click"/>
+                            <TextBlock x:Name="SelectedCountText" Text="Выбрано: 0" FontSize="13" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="14,0,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+            </StackPanel>
 
             <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <StackPanel x:Name="ItemsContainer"/>

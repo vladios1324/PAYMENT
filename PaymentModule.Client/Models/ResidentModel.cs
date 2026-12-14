@@ -7,4 +7,6 @@ public class ResidentModel
     public string TariffName { get; set; } = string.Empty;
     public decimal TariffTotal { get; set; }
     public string? BenefitDoc { get; set; }
+
+    public string DisplayLabel => $"Жилец {Id} — {TariffName}";
 }
