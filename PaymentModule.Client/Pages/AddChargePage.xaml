@@ -9,7 +9,7 @@
                 <TextBlock Text="Выставление счета" FontSize="18" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,16"/>
 
                 <TextBlock Text="Жилец" FontSize="12" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
-                <ComboBox x:Name="ResidentCombo" DisplayMemberPath="Id" SelectedValuePath="Id" Margin="0,0,0,12"/>
+                <ComboBox x:Name="ResidentCombo" DisplayMemberPath="DisplayLabel" SelectedValuePath="Id" Margin="0,0,0,12"/>
 
                 <TextBlock Text="Тариф" FontSize="12" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
                 <ComboBox x:Name="TariffCombo" DisplayMemberPath="CategoryName" SelectedValuePath="Id" Margin="0,0,0,12"/>

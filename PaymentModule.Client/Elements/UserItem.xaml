@@ -5,14 +5,16 @@
     <Border Background="White" BorderBrush="{StaticResource BorderBrushMain}" BorderThickness="1" CornerRadius="8" Padding="14">
         <Grid>
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0">
+            <CheckBox x:Name="SelectCheck" Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0" Click="SelectCheck_Click"/>
+            <StackPanel Grid.Column="1">
                 <TextBlock x:Name="TitleText" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"/>
                 <TextBlock x:Name="MetaText" FontSize="12.5" Foreground="{StaticResource TextSecondary}" Margin="0,4,0,0"/>
             </StackPanel>
-            <Button x:Name="ToggleBtn" Grid.Column="1" Style="{StaticResource SecondaryBtn}" VerticalAlignment="Center" Click="ToggleBtn_Click"/>
+            <Button x:Name="ToggleBtn" Grid.Column="2" Style="{StaticResource SecondaryBtn}" VerticalAlignment="Center" Click="ToggleBtn_Click"/>
         </Grid>
     </Border>
 </UserControl>

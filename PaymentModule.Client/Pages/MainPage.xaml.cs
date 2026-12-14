@@ -2,18 +2,30 @@ using System.Windows;
 using System.Windows.Controls;
 using PaymentModule.Client.Contexts;
 using PaymentModule.Client.Elements;
+using PaymentModule.Client.Models;
 
 namespace PaymentModule.Client.Pages;
 
 public partial class MainPage : Page
 {
     private string _section;
+    private string _baseSummary = string.Empty;
+
+    private List<ChargeModel> _charges = new();
+    private List<PaymentModel> _payments = new();
+    private List<ResidentModel> _residents = new();
+    private List<BalanceModel> _debtors = new();
+    private List<TariffModel> _tariffs = new();
+    private List<UserModel> _users = new();
+
+    private Dictionary<uint, string> _tariffNames = new();
+    private Dictionary<uint, string> _residentNames = new();
 
     public MainPage(string? initialSection = null)
     {
         InitializeComponent();
         var user = ApiContext.CurrentUser!;
-        UserInfoText.Text = $"{user.FullName ?? user.IdUser} ({user.Role})";
+        UserInfoText.Text = $"{user.FullName ?? user.IdUser} ({FormatRole(user.Role)})";
 
         var isStudent = user.Role == "student";
         var isAdmin = user.Role == "admin";
@@ -26,11 +38,20 @@ public partial class MainPage : Page
         Loaded += async (_, _) => await LoadSectionAsync();
     }
 
+    private static string FormatRole(string role) => role switch
+    {
+        "admin" => "Администратор",
+        "accountant" => "Бухгалтер",
+        "student" => "Студент",
+        _ => role
+    };
+
     private async void Nav_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button btn && btn.Tag is string tag)
         {
             _section = tag;
+            SearchBox.Text = string.Empty;
             await LoadSectionAsync();
         }
     }
@@ -38,6 +59,179 @@ public partial class MainPage : Page
     private async void RefreshBtn_Click(object sender, RoutedEventArgs e)
     {
         await LoadSectionAsync();
+    }
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        RenderSection();
+    }
+
+    private void ClearSearchBtn_Click(object sender, RoutedEventArgs e)
+    {
+        SearchBox.Text = string.Empty;
+    }
+
+    private void SelectAllCheck_Click(object sender, RoutedEventArgs e)
+    {
+        var check = SelectAllCheck.IsChecked == true;
+        foreach (var child in ItemsContainer.Children)
+        {
+            switch (child)
+            {
+                case ChargeItem item:
+                    item.IsSelected = check;
+                    break;
+                case PaymentItem item:
+                    item.IsSelected = check;
+                    break;
+                case TariffItem item:
+                    item.IsSelected = check;
+                    break;
+                case UserItem item:
+                    item.IsSelected = check;
+                    break;
+            }
+        }
+        UpdateSelectionState();
+    }
+
+    private void UpdateSelectionState()
+    {
+        var total = 0;
+        var selected = 0;
+
+        foreach (var child in ItemsContainer.Children)
+        {
+            switch (child)
+            {
+                case ChargeItem item:
+                    total++;
+                    if (item.IsSelected) selected++;
+                    break;
+                case PaymentItem item:
+                    total++;
+                    if (item.IsSelected) selected++;
+                    break;
+                case TariffItem item:
+                    total++;
+                    if (item.IsSelected) selected++;
+                    break;
+                case UserItem item:
+                    total++;
+                    if (item.IsSelected) selected++;
+                    break;
+            }
+        }
+
+        SelectedCountText.Text = $"Выбрано: {selected}";
+        SelectAllCheck.IsChecked = total > 0 && selected == total;
+
+        var hasSelected = selected > 0;
+        BulkDeleteBtn.IsEnabled = hasSelected;
+        BulkVerifyBtn.IsEnabled = hasSelected;
+        BulkDisableBtn.IsEnabled = hasSelected;
+        BulkEnableBtn.IsEnabled = hasSelected;
+    }
+
+    private async void BulkDeleteBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var idsUlong = new List<ulong>();
+        var idsUint = new List<uint>();
+
+        foreach (var child in ItemsContainer.Children)
+        {
+            if (child is ChargeItem ci && ci.IsSelected) idsUlong.Add(ci.ChargeId);
+            if (child is PaymentItem pi && pi.IsSelected) idsUlong.Add(pi.PaymentId);
+            if (child is TariffItem ti && ti.IsSelected) idsUint.Add(ti.TariffId);
+        }
+
+        var count = idsUlong.Count + idsUint.Count;
+        if (count == 0) return;
+
+        var confirm = MessageBox.Show($"Удалить выбранные записи ({count} шт.)?", "Подтверждение", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        try
+        {
+            if (_section == "Charges")
+            {
+                foreach (var id in idsUlong)
+                    await ChargeContext.DeleteAsync(id);
+            }
+            else if (_section == "Payments")
+            {
+                foreach (var id in idsUlong)
+                    await PaymentContext.DeleteAsync(id);
+            }
+            else if (_section == "Tariffs")
+            {
+                foreach (var id in idsUint)
+                    await TariffContext.DeleteAsync(id);
+            }
+
+            await LoadSectionAsync();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private async void BulkVerifyBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var items = ItemsContainer.Children.OfType<PaymentItem>().Where(x => x.IsSelected && !x.IsVerified).ToList();
+        if (items.Count == 0)
+        {
+            MessageBox.Show("Среди выбранных нет неподтвержденных платежей.");
+            return;
+        }
+
+        var confirm = MessageBox.Show($"Подтвердить выбранные платежи ({items.Count} шт.)?", "Подтверждение", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        try
+        {
+            foreach (var item in items)
+                await PaymentContext.VerifyAsync(item.PaymentId, true);
+
+            await LoadSectionAsync();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private async void BulkDisableBtn_Click(object sender, RoutedEventArgs e)
+    {
+        await BulkSetUsersActiveAsync(false);
+    }
+
+    private async void BulkEnableBtn_Click(object sender, RoutedEventArgs e)
+    {
+        await BulkSetUsersActiveAsync(true);
+    }
+
+    private async Task BulkSetUsersActiveAsync(bool isActive)
+    {
+        var selected = ItemsContainer.Children.OfType<UserItem>().Where(x => x.IsSelected).Select(x => x.UserData).ToList();
+        if (selected.Count == 0) return;
+
+        var actionName = isActive ? "Активировать" : "Отключить";
+        var confirm = MessageBox.Show($"{actionName} выбранных пользователей ({selected.Count} шт.)?", "Подтверждение", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        try
+        {
+            foreach (var u in selected)
+                await UserContext.UpdateAsync(u.IdUser, u.RoleId, u.ResidentId, isActive);
+
+            await LoadSectionAsync();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private async void ActionBtn_Click(object sender, RoutedEventArgs e)
@@ -74,15 +268,56 @@ public partial class MainPage : Page
         MainWindow.Instance.OpenPage(new LoginPage());
     }
 
+    private async Task LoadLookupsAsync(bool isAdmin, bool isStudent)
+    {
+        var tariffs = await TariffContext.GetAllAsync();
+        _tariffNames = tariffs.ToDictionary(t => t.Id, t => t.CategoryName);
+
+        _residentNames.Clear();
+        if (isAdmin)
+        {
+            var users = await UserContext.GetAllAsync();
+            foreach (var u in users)
+            {
+                if (u.ResidentId.HasValue && !_residentNames.ContainsKey(u.ResidentId.Value))
+                    _residentNames[u.ResidentId.Value] = u.IdUser;
+            }
+        }
+        else if (!isStudent)
+        {
+            var debtors = await ResidentContext.GetDebtorsAsync();
+            foreach (var d in debtors)
+            {
+                if (!string.IsNullOrWhiteSpace(d.IdUser) && !_residentNames.ContainsKey(d.ResidentId))
+                    _residentNames[d.ResidentId] = d.IdUser;
+            }
+        }
+    }
+
+    private string GetResidentLabel(uint residentId)
+    {
+        return _residentNames.TryGetValue(residentId, out var login)
+            ? $"{login} (карта {residentId})"
+            : $"Жилец {residentId}";
+    }
+
+    private string GetTariffLabel(uint tariffId)
+    {
+        return _tariffNames.TryGetValue(tariffId, out var name)
+            ? name
+            : $"Тариф {tariffId}";
+    }
+
     private async Task LoadSectionAsync()
     {
-        ItemsContainer.Children.Clear();
-        SummaryText.Text = string.Empty;
         var user = ApiContext.CurrentUser!;
         var isStudent = user.Role == "student";
+        var isAdmin = user.Role == "admin";
 
         try
         {
+            await LoadLookupsAsync(isAdmin, isStudent);
+
             switch (_section)
             {
                 case "Charges":
@@ -93,17 +328,13 @@ public partial class MainPage : Page
                     if (isStudent && user.ResidentId.HasValue)
                     {
                         var bal = await ResidentContext.GetBalanceAsync(user.ResidentId.Value);
-                        SummaryText.Text = $"Баланс: {bal.Balance:N2} ₽ | Начислено: {bal.TotalCharged:N2} ₽ | Тариф: {bal.CategoryName}";
-                        var myCharges = await ChargeContext.GetByResidentAsync(user.ResidentId.Value);
-                        foreach (var c in myCharges)
-                            ItemsContainer.Children.Add(new ChargeItem(c, false, LoadSectionAsync));
+                        _baseSummary = $"Баланс: {bal.Balance:N2} ₽ | Начислено: {bal.TotalCharged:N2} ₽ | Тариф: {bal.CategoryName}";
+                        _charges = await ChargeContext.GetByResidentAsync(user.ResidentId.Value);
                     }
                     else
                     {
-                        var charges = await ChargeContext.GetAllAsync();
-                        SummaryText.Text = $"Всего начислений: {charges.Count}";
-                        foreach (var c in charges)
-                            ItemsContainer.Children.Add(new ChargeItem(c, true, LoadSectionAsync));
+                        _charges = await ChargeContext.GetAllAsync();
+                        _baseSummary = $"Всего начислений: {_charges.Count}";
                     }
                     break;
 
@@ -112,64 +343,176 @@ public partial class MainPage : Page
                     ActionBtn.Visibility = Visibility.Visible;
                     ActionBtn.Content = "Добавить платеж";
 
-                    if (isStudent && user.ResidentId.HasValue)
-                    {
-                        var myPayments = await PaymentContext.GetByResidentAsync(user.ResidentId.Value);
-                        SummaryText.Text = $"Всего платежей: {myPayments.Count}";
-                        foreach (var p in myPayments)
-                            ItemsContainer.Children.Add(new PaymentItem(p, false, LoadSectionAsync));
-                    }
-                    else
-                    {
-                        var payments = await PaymentContext.GetAllAsync();
-                        SummaryText.Text = $"Всего платежей: {payments.Count}";
-                        foreach (var p in payments)
-                            ItemsContainer.Children.Add(new PaymentItem(p, true, LoadSectionAsync));
-                    }
+                    _payments = isStudent && user.ResidentId.HasValue
+                        ? await PaymentContext.GetByResidentAsync(user.ResidentId.Value)
+                        : await PaymentContext.GetAllAsync();
+                    _baseSummary = $"Всего платежей: {_payments.Count}";
                     break;
 
                 case "Residents":
                     SectionTitle.Text = "Жильцы";
                     ActionBtn.Visibility = Visibility.Collapsed;
-                    var residents = await ResidentContext.GetAllAsync();
-                    SummaryText.Text = $"Всего жильцов: {residents.Count}";
-                    foreach (var r in residents)
-                        ItemsContainer.Children.Add(new ResidentItem(r));
+                    _residents = await ResidentContext.GetAllAsync();
+                    _baseSummary = $"Всего жильцов: {_residents.Count}";
                     break;
 
                 case "Debtors":
                     SectionTitle.Text = "Должники";
                     ActionBtn.Visibility = Visibility.Collapsed;
-                    var debtors = await ResidentContext.GetDebtorsAsync();
-                    SummaryText.Text = $"Должников: {debtors.Count}";
-                    foreach (var d in debtors)
-                        ItemsContainer.Children.Add(new ResidentItem(d));
+                    _debtors = await ResidentContext.GetDebtorsAsync();
+                    _baseSummary = $"Должников: {_debtors.Count}";
                     break;
 
                 case "Tariffs":
                     SectionTitle.Text = "Тарифы";
                     ActionBtn.Visibility = isStudent ? Visibility.Collapsed : Visibility.Visible;
                     ActionBtn.Content = "Добавить тариф";
-                    var tariffs = await TariffContext.GetAllAsync();
-                    SummaryText.Text = $"Всего тарифов: {tariffs.Count}";
-                    foreach (var t in tariffs)
-                        ItemsContainer.Children.Add(new TariffItem(t, !isStudent, LoadSectionAsync));
+                    _tariffs = await TariffContext.GetAllAsync();
+                    _baseSummary = $"Всего тарифов: {_tariffs.Count}";
                     break;
 
                 case "Users":
                     SectionTitle.Text = "Пользователи";
                     ActionBtn.Visibility = Visibility.Visible;
                     ActionBtn.Content = "Синхронизировать";
-                    var users = await UserContext.GetAllAsync();
-                    SummaryText.Text = $"Всего пользователей: {users.Count}";
-                    foreach (var u in users)
-                        ItemsContainer.Children.Add(new UserItem(u, LoadSectionAsync));
+                    _users = await UserContext.GetAllAsync();
+                    _baseSummary = $"Всего пользователей: {_users.Count}";
                     break;
             }
+
+            RenderSection();
         }
         catch (Exception ex)
         {
             MessageBox.Show(ex.Message, "Ошибка загрузки", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+    }
+
+    private void RenderSection()
+    {
+        ItemsContainer.Children.Clear();
+        var user = ApiContext.CurrentUser;
+        if (user == null) return;
+
+        var isStudent = user.Role == "student";
+        var query = (SearchBox?.Text ?? string.Empty).Trim().ToLowerInvariant();
+        var shown = 0;
+        var total = 0;
+
+        BulkPanel.Visibility = Visibility.Collapsed;
+        BulkDeleteBtn.Visibility = Visibility.Collapsed;
+        BulkVerifyBtn.Visibility = Visibility.Collapsed;
+        BulkDisableBtn.Visibility = Visibility.Collapsed;
+        BulkEnableBtn.Visibility = Visibility.Collapsed;
+
+        switch (_section)
+        {
+            case "Charges":
+                total = _charges.Count;
+                if (!isStudent)
+                {
+                    BulkPanel.Visibility = Visibility.Visible;
+                    BulkDeleteBtn.Visibility = Visibility.Visible;
+                }
+
+                foreach (var c in _charges)
+                {
+                    var resName = GetResidentLabel(c.ResidentId);
+                    var tarName = GetTariffLabel(c.TariffId);
+                    var hay = $"{c.Id} {resName} {tarName} {c.PeriodStart} {c.PeriodEnd} {c.DueDate} {c.TotalAmount}".ToLowerInvariant();
+                    if (!string.IsNullOrEmpty(query) && !hay.Contains(query)) continue;
+
+                    ItemsContainer.Children.Add(new ChargeItem(c, resName, tarName, !isStudent, LoadSectionAsync, UpdateSelectionState));
+                    shown++;
+                }
+                break;
+
+            case "Payments":
+                total = _payments.Count;
+                if (!isStudent)
+                {
+                    BulkPanel.Visibility = Visibility.Visible;
+                    BulkVerifyBtn.Visibility = Visibility.Visible;
+                    BulkDeleteBtn.Visibility = Visibility.Visible;
+                }
+
+                foreach (var p in _payments)
+                {
+                    var resName = GetResidentLabel(p.ResidentId);
+                    var statusText = p.IsVerified ? "подтвержден" : "ожидает проверки";
+                    var hay = $"{p.Id} {resName} {p.ServiceRecipient} {p.ReceiptNumber} {p.PaymentPurpose} {p.Amount} {statusText}".ToLowerInvariant();
+                    if (!string.IsNullOrEmpty(query) && !hay.Contains(query)) continue;
+
+                    ItemsContainer.Children.Add(new PaymentItem(p, resName, !isStudent, LoadSectionAsync, UpdateSelectionState));
+                    shown++;
+                }
+                break;
+
+            case "Residents":
+                total = _residents.Count;
+                foreach (var r in _residents)
+                {
+                    var resName = GetResidentLabel(r.Id);
+                    var hay = $"{r.Id} {resName} {r.TariffName} {r.BenefitDoc} {r.TariffTotal}".ToLowerInvariant();
+                    if (!string.IsNullOrEmpty(query) && !hay.Contains(query)) continue;
+
+                    ItemsContainer.Children.Add(new ResidentItem(r, resName));
+                    shown++;
+                }
+                break;
+
+            case "Debtors":
+                total = _debtors.Count;
+                foreach (var d in _debtors)
+                {
+                    var hay = $"{d.ResidentId} {d.IdUser} {d.CategoryName} {d.Balance}".ToLowerInvariant();
+                    if (!string.IsNullOrEmpty(query) && !hay.Contains(query)) continue;
+
+                    ItemsContainer.Children.Add(new ResidentItem(d));
+                    shown++;
+                }
+                break;
+
+            case "Tariffs":
+                total = _tariffs.Count;
+                if (!isStudent)
+                {
+                    BulkPanel.Visibility = Visibility.Visible;
+                    BulkDeleteBtn.Visibility = Visibility.Visible;
+                }
+
+                foreach (var t in _tariffs)
+                {
+                    var hay = $"{t.CategoryName} {t.ResidentType} {t.BillingUnit} {t.TotalAmount} {t.Note}".ToLowerInvariant();
+                    if (!string.IsNullOrEmpty(query) && !hay.Contains(query)) continue;
+
+                    ItemsContainer.Children.Add(new TariffItem(t, !isStudent, LoadSectionAsync, UpdateSelectionState));
+                    shown++;
+                }
+                break;
+
+            case "Users":
+                total = _users.Count;
+                BulkPanel.Visibility = Visibility.Visible;
+                BulkEnableBtn.Visibility = Visibility.Visible;
+                BulkDisableBtn.Visibility = Visibility.Visible;
+
+                foreach (var u in _users)
+                {
+                    var statusText = u.IsActive ? "активен" : "отключен";
+                    var hay = $"{u.IdUser} {u.RoleName} {u.RoleCode} {u.ResidentId} {statusText}".ToLowerInvariant();
+                    if (!string.IsNullOrEmpty(query) && !hay.Contains(query)) continue;
+
+                    ItemsContainer.Children.Add(new UserItem(u, LoadSectionAsync, UpdateSelectionState));
+                    shown++;
+                }
+                break;
+        }
+
+        SummaryText.Text = string.IsNullOrEmpty(query)
+            ? _baseSummary
+            : $"Найдено: {shown} из {total}";
+
+        UpdateSelectionState();
     }
 }

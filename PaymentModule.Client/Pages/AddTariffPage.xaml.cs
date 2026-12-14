@@ -30,8 +30,8 @@ public partial class AddTariffPage : Page
             return;
         }
 
-        var residentType = (TypeCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "full_time";
-        var billingUnit = (UnitCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "month";
+        var residentType = (TypeCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "full_time";
+        var billingUnit = (UnitCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "month";
 
         try
         {

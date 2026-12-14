@@ -9,16 +9,31 @@ public partial class UserItem : UserControl
 {
     private readonly UserModel _user;
     private readonly Func<Task> _onChanged;
+    private readonly Action _onSelectionChanged;
 
-    public UserItem(UserModel user, Func<Task> onChanged)
+    public UserModel UserData => _user;
+
+    public bool IsSelected
+    {
+        get => SelectCheck.IsChecked == true;
+        set => SelectCheck.IsChecked = value;
+    }
+
+    public UserItem(UserModel user, Func<Task> onChanged, Action onSelectionChanged)
     {
         InitializeComponent();
         _user = user;
         _onChanged = onChanged;
+        _onSelectionChanged = onSelectionChanged;
 
-        TitleText.Text = $"{user.IdUser} — {user.RoleName} ({user.RoleCode})";
-        MetaText.Text = $"Жилец: {(user.ResidentId.HasValue ? $"#{user.ResidentId}" : "—")} | Статус: {(user.IsActive ? "Активен" : "Отключен")}";
+        TitleText.Text = $"{user.IdUser} — {user.RoleName}";
+        MetaText.Text = $"Карточка жильца: {(user.ResidentId.HasValue ? $"карта {user.ResidentId}" : "не привязана")} | Статус: {(user.IsActive ? "Активен" : "Отключен")}";
         ToggleBtn.Content = user.IsActive ? "Отключить" : "Активировать";
+    }
+
+    private void SelectCheck_Click(object sender, RoutedEventArgs e)
+    {
+        _onSelectionChanged();
     }
 
     private async void ToggleBtn_Click(object sender, RoutedEventArgs e)

@@ -5,15 +5,17 @@
     <Border Background="White" BorderBrush="{StaticResource BorderBrushMain}" BorderThickness="1" CornerRadius="8" Padding="14">
         <Grid>
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0">
-                <TextBlock x:Name="TitleText" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"/>
+            <CheckBox x:Name="SelectCheck" Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0" Click="SelectCheck_Click"/>
+            <StackPanel Grid.Column="1">
+                <TextBlock x:Name="TitleText" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" TextWrapping="Wrap"/>
                 <TextBlock x:Name="PeriodText" FontSize="12.5" Foreground="{StaticResource TextSecondary}" Margin="0,4,0,0"/>
                 <TextBlock x:Name="AmountsText" FontSize="12.5" Foreground="{StaticResource TextPrimary}" Margin="0,4,0,0"/>
             </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock x:Name="TotalText" FontSize="16" FontWeight="Bold" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0"/>
                 <Button x:Name="DeleteBtn" Content="Удалить" Style="{StaticResource DangerBtn}" Click="DeleteBtn_Click"/>
             </StackPanel>
