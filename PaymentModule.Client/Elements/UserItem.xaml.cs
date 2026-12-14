@@ -16,8 +16,9 @@ public partial class UserItem : UserControl
         _user = user;
         _onChanged = onChanged;
 
-        TitleText.Text = $"{user.IdUser} — {user.RoleName} ({user.RoleCode})";
-        MetaText.Text = $"Жилец: {(user.ResidentId.HasValue ? $"#{user.ResidentId}" : "—")} | Статус: {(user.IsActive ? "Активен" : "Отключен")}";
+        var displayName = string.IsNullOrWhiteSpace(user.FullName) ? user.IdUser : user.FullName;
+        TitleText.Text = $"{displayName} — {user.RoleName} ({user.RoleCode})";
+        MetaText.Text = $"ID: {user.IdUser} | Жилец: {(user.ResidentId.HasValue ? $"#{user.ResidentId}" : "—")} | Статус: {(user.IsActive ? "Активен" : "Отключен")}";
         ToggleBtn.Content = user.IsActive ? "Отключить" : "Активировать";
     }
 

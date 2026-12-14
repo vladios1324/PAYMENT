@@ -1,3 +1,5 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -26,7 +28,7 @@ public class UsersController : ControllerBase
     /// <summary>
     /// Метод для получения списка всех пользователей
     /// </summary>
-    /// <returns>Список пользователей с их ролями</returns>
+    /// <returns>Список пользователей с их ролями и ФИО</returns>
     [HttpGet]
     public async Task<IActionResult> GetAll()
     {
@@ -35,6 +37,7 @@ public class UsersController : ControllerBase
             .Select(u => new
             {
                 u.IdUser,
+                u.FullName,
                 u.RoleId,
                 RoleCode = u.Role.Code,
                 RoleName = u.Role.Name,
@@ -60,6 +63,7 @@ public class UsersController : ControllerBase
             .Select(u => new
             {
                 u.IdUser,
+                u.FullName,
                 u.RoleId,
                 RoleCode = u.Role.Code,
                 RoleName = u.Role.Name,
@@ -133,77 +137,135 @@ public class UsersController : ControllerBase
     }
 
     /// <summary>
-    /// Метод для синхронизации пользователей с внешним сервисом
+    /// Метод для синхронизации администраторов и бухгалтеров с внешним API
     /// </summary>
     /// <returns>Результат синхронизации со списком добавленных пользователей</returns>
     [HttpPost("sync")]
     public async Task<IActionResult> Sync()
     {
-        var externalUsers = new List<(string IdUser, string? RoleCode)>();
+        var externalUsers = new List<(string IdUser, string RoleCode, string? FullName)>();
 
         if (_config.GetValue<bool>("ExternalAuth:UseMockMode"))
         {
-            externalUsers.Add(("stud_101", "student"));
-            externalUsers.Add(("stud_102", "student"));
-            externalUsers.Add(("empl_10", "accountant"));
+            externalUsers.Add(("empl_1", "admin", "Иванов Иван Иванович"));
+            externalUsers.Add(("empl_10", "accountant", "Петрова Мария Сергеевна"));
         }
         else
         {
             var client = _httpFactory.CreateClient("ExternalAuth");
-            var endpoint = _config["ExternalAuth:UsersEndpoint"] ?? "/api/users";
-            HttpResponseMessage response;
-            try
-            {
-                response = await client.GetAsync(endpoint);
-            }
-            catch (HttpRequestException)
-            {
-                return StatusCode(StatusCodes.Status503ServiceUnavailable, "Внешний API недоступен.");
-            }
+            var token = await GetExternalTokenAsync(client);
+            if (string.IsNullOrWhiteSpace(token))
+                return StatusCode(StatusCodes.Status502BadGateway, "Не удалось получить токен от внешнего API.");
 
-            if (!response.IsSuccessStatusCode)
-                return StatusCode((int)response.StatusCode, "Ошибка внешнего API.");
-
-            using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
-            if (doc.RootElement.ValueKind != JsonValueKind.Array)
-                return StatusCode(StatusCodes.Status502BadGateway, "Некорректный ответ внешнего API.");
-
-            foreach (var el in doc.RootElement.EnumerateArray())
+            var positionToRole = new Dictionary<string, string>
             {
-                var idUser = ReadField(el, "id_user", "idUser", "id");
-                if (string.IsNullOrWhiteSpace(idUser))
-                    continue;
-                externalUsers.Add((idUser, ReadField(el, "role", "role_code", "type")));
+                ["Администратор"] = "admin",
+                ["Бухгалтер"] = "accountant"
+            };
+
+            var endpoint = _config["ExternalAuth:EmployeesByPositionEndpoint"] ?? "/api/integration/employees/by-position";
+
+            foreach (var (position, roleCode) in positionToRole)
+            {
+                var url = $"{endpoint}?position={Uri.EscapeDataString(position)}";
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+                HttpResponseMessage response;
+                try
+                {
+                    response = await client.SendAsync(request);
+                }
+                catch (HttpRequestException)
+                {
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable, "Внешний API недоступен.");
+                }
+
+                if (!response.IsSuccessStatusCode)
+                    return StatusCode((int)response.StatusCode, $"Ошибка внешнего API для должности «{position}».");
+
+                using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+                if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                    return StatusCode(StatusCodes.Status502BadGateway, "Некорректный ответ внешнего API.");
+
+                foreach (var el in doc.RootElement.EnumerateArray())
+                {
+                    var rawId = ReadField(el, "employeeId", "employee_id", "userId", "id");
+                    if (string.IsNullOrWhiteSpace(rawId))
+                        continue;
+
+                    var idUser = rawId.StartsWith("empl_", StringComparison.OrdinalIgnoreCase)
+                        ? rawId
+                        : $"empl_{rawId}";
+
+                    var fullName = ReadField(el, "fullName", "full_name");
+                    externalUsers.Add((idUser, roleCode, fullName));
+                }
             }
         }
 
         var rolesByCode = await _db.Roles.ToDictionaryAsync(r => r.Code.ToLower(), r => r.Id);
-        var defaultRoleId = rolesByCode.GetValueOrDefault("student", 5u);
-        var existingIds = (await _db.Users.Select(u => u.IdUser).ToListAsync())
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var defaultRoleId = rolesByCode.GetValueOrDefault("accountant", 2u);
+        var existingUsers = (await _db.Users.ToListAsync())
+            .ToDictionary(u => u.IdUser, StringComparer.OrdinalIgnoreCase);
 
         var addedIds = new List<string>();
+        var hasChanges = false;
+
         foreach (var ext in externalUsers)
         {
-            if (existingIds.Contains(ext.IdUser))
+            if (existingUsers.TryGetValue(ext.IdUser, out var existing))
+            {
+                if (!string.IsNullOrWhiteSpace(ext.FullName) && existing.FullName != ext.FullName)
+                {
+                    existing.FullName = ext.FullName;
+                    hasChanges = true;
+                }
                 continue;
+            }
 
-            var roleKey = ext.RoleCode?.Trim().ToLower() ?? "student";
-            _db.Users.Add(new User
+            var newUser = new User
             {
                 IdUser = ext.IdUser,
-                RoleId = rolesByCode.GetValueOrDefault(roleKey, defaultRoleId),
+                FullName = ext.FullName,
+                RoleId = rolesByCode.GetValueOrDefault(ext.RoleCode, defaultRoleId),
                 ResidentId = null,
                 IsActive = true
-            });
-            existingIds.Add(ext.IdUser);
+            };
+
+            _db.Users.Add(newUser);
+            existingUsers[ext.IdUser] = newUser;
             addedIds.Add(ext.IdUser);
+            hasChanges = true;
         }
 
-        if (addedIds.Count > 0)
+        if (hasChanges)
             await _db.SaveChangesAsync();
 
         return Ok(new UsersSyncResultDto(externalUsers.Count, addedIds.Count, externalUsers.Count - addedIds.Count, addedIds));
+    }
+
+    private async Task<string?> GetExternalTokenAsync(HttpClient client)
+    {
+        var tokenEndpoint = _config["ExternalAuth:TokenEndpoint"] ?? "/api/auth/employee/login";
+        var login = _config["ExternalAuth:ServiceLogin"];
+        var password = _config["ExternalAuth:ServicePassword"];
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await client.PostAsJsonAsync(tokenEndpoint, new { login, password });
+        }
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+
+        if (!response.IsSuccessStatusCode)
+            return null;
+
+        using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+        return ReadField(doc.RootElement, "token", "accessToken", "access_token", "jwt");
     }
 
     private static string? ReadField(JsonElement element, params string[] names)

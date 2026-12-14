@@ -14,6 +14,10 @@ public class User
     [StringLength(64)]
     public string IdUser { get; set; } = null!;
 
+    [Column("full_name")]
+    [StringLength(255)]
+    public string? FullName { get; set; }
+
     [Column("role_id")]
     public uint RoleId { get; set; }
 
