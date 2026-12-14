@@ -15,6 +15,10 @@ public class TariffsController : ControllerBase
 
     public TariffsController(DatabaseManager db) => _db = db;
 
+    /// <summary>
+    /// Метод для получения списка всех тарифов
+    /// </summary>
+    /// <returns>Список тарифов</returns>
     [HttpGet]
     public async Task<IActionResult> GetAll()
     {
@@ -37,6 +41,11 @@ public class TariffsController : ControllerBase
         return Ok(items);
     }
 
+    /// <summary>
+    /// Метод для получения тарифа по идентификатору
+    /// </summary>
+    /// <param name="id">Идентификатор тарифа</param>
+    /// <returns>Данные тарифа или код ошибки</returns>
     [HttpGet("{id:int}")]
     public async Task<IActionResult> GetById(uint id)
     {
@@ -60,6 +69,11 @@ public class TariffsController : ControllerBase
         });
     }
 
+    /// <summary>
+    /// Метод для создания нового тарифа
+    /// </summary>
+    /// <param name="dto">Данные тарифа</param>
+    /// <returns>Созданный тариф</returns>
     [HttpPost]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> Create(TariffDto dto)
@@ -81,6 +95,12 @@ public class TariffsController : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id = entity.Id }, entity);
     }
 
+    /// <summary>
+    /// Метод для обновления существующего тарифа
+    /// </summary>
+    /// <param name="id">Идентификатор тарифа</param>
+    /// <param name="dto">Обновленные данные тарифа</param>
+    /// <returns>Статус выполнения операции</returns>
     [HttpPut("{id:int}")]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> Update(uint id, TariffDto dto)
@@ -102,6 +122,11 @@ public class TariffsController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>
+    /// Метод для удаления тарифа
+    /// </summary>
+    /// <param name="id">Идентификатор тарифа</param>
+    /// <returns>Статус выполнения операции</returns>
     [HttpDelete("{id:int}")]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> Delete(uint id)

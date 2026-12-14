@@ -26,7 +26,7 @@ public class DatabaseManager : DbContext
         if (!optionsBuilder.IsConfigured)
         {
             optionsBuilder.UseMySql(
-                "server=127.0.0.1;port=3306;database=dormitory_payments_db;user=root;password=;",
+                "server=127.0.1.15;port=3306;database=dormitory_payments_db;user=root;password=;",
                 ServerVersion.Parse("8.0.43-mysql"),
                 mySql => mySql.EnableRetryOnFailure());
         }

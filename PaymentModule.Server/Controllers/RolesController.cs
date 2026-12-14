@@ -14,6 +14,10 @@ public class RolesController : ControllerBase
 
     public RolesController(DatabaseManager db) => _db = db;
 
+    /// <summary>
+    /// Метод для получения списка всех ролей
+    /// </summary>
+    /// <returns>Список ролей</returns>
     [HttpGet]
     public async Task<IActionResult> GetAll()
     {
@@ -23,6 +27,11 @@ public class RolesController : ControllerBase
         return Ok(items);
     }
 
+    /// <summary>
+    /// Метод для получения роли по идентификатору
+    /// </summary>
+    /// <param name="id">Идентификатор роли</param>
+    /// <returns>Данные роли или код ошибки</returns>
     [HttpGet("{id:int}")]
     public async Task<IActionResult> GetById(uint id)
     {

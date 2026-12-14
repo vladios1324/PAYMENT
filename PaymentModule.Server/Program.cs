@@ -55,6 +55,9 @@ builder.Services.AddSwaggerGen(c =>
         Version = "v1"
     });
 
+    string xmlPath = Path.Combine(AppContext.BaseDirectory, "PaymentModule.Server.xml");
+    c.IncludeXmlComments(xmlPath);
+
     c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
         Name = "Authorization",
