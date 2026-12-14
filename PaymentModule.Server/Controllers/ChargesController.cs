@@ -16,6 +16,10 @@ public class ChargesController : ControllerBase
 
     public ChargesController(DatabaseManager db) => _db = db;
 
+    /// <summary>
+    /// Метод для получения списка всех начислений
+    /// </summary>
+    /// <returns>Список начислений</returns>
     [HttpGet]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> GetAll()
@@ -41,6 +45,11 @@ public class ChargesController : ControllerBase
         return Ok(items);
     }
 
+    /// <summary>
+    /// Метод для получения начислений конкретного жильца
+    /// </summary>
+    /// <param name="residentId">Идентификатор жильца</param>
+    /// <returns>Список начислений жильца или код ошибки</returns>
     [HttpGet("resident/{residentId:int}")]
     [Authorize(Roles = "admin,accountant,student")]
     public async Task<IActionResult> GetByResident(uint residentId)
@@ -70,6 +79,11 @@ public class ChargesController : ControllerBase
         return Ok(items);
     }
 
+    /// <summary>
+    /// Метод для создания нового начисления
+    /// </summary>
+    /// <param name="dto">Данные для расчета и создания начисления</param>
+    /// <returns>Созданное начисление или код ошибки</returns>
     [HttpPost]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> Create(ChargeDto dto)
@@ -137,6 +151,11 @@ public class ChargesController : ControllerBase
         });
     }
 
+    /// <summary>
+    /// Метод для удаления начисления
+    /// </summary>
+    /// <param name="id">Идентификатор начисления</param>
+    /// <returns>Статус выполнения операции</returns>
     [HttpDelete("{id:long}")]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> Delete(ulong id)

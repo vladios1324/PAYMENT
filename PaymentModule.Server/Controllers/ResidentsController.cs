@@ -16,6 +16,10 @@ public class ResidentsController : ControllerBase
 
     public ResidentsController(DatabaseManager db) => _db = db;
 
+    /// <summary>
+    /// Метод для получения списка всех жильцов
+    /// </summary>
+    /// <returns>Список жильцов с информацией о тарифе</returns>
     [HttpGet]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> GetAll()
@@ -36,6 +40,11 @@ public class ResidentsController : ControllerBase
         return Ok(items);
     }
 
+    /// <summary>
+    /// Метод для получения данных жильца по идентификатору
+    /// </summary>
+    /// <param name="id">Идентификатор жильца</param>
+    /// <returns>Данные жильца или код ошибки</returns>
     [HttpGet("{id:int}")]
     [Authorize(Roles = "admin,accountant,student")]
     public async Task<IActionResult> GetById(uint id)
@@ -61,6 +70,11 @@ public class ResidentsController : ControllerBase
         return item is null ? NotFound("Жилец не найден.") : Ok(item);
     }
 
+    /// <summary>
+    /// Метод для получения баланса жильца
+    /// </summary>
+    /// <param name="id">Идентификатор жильца</param>
+    /// <returns>Баланс жильца или код ошибки</returns>
     [HttpGet("{id:int}/balance")]
     [Authorize(Roles = "admin,accountant,student")]
     public async Task<IActionResult> GetBalance(uint id)
@@ -72,6 +86,10 @@ public class ResidentsController : ControllerBase
         return balance is null ? NotFound("Баланс не найден.") : Ok(balance);
     }
 
+    /// <summary>
+    /// Метод для получения списка должников
+    /// </summary>
+    /// <returns>Список жильцов с положительной задолженностью</returns>
     [HttpGet("debtors")]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> GetDebtors()
@@ -83,6 +101,11 @@ public class ResidentsController : ControllerBase
         return Ok(items);
     }
 
+    /// <summary>
+    /// Метод для добавления нового жильца
+    /// </summary>
+    /// <param name="dto">Данные жильца</param>
+    /// <returns>Созданный жилец</returns>
     [HttpPost]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> Create(ResidentDto dto)
@@ -98,6 +121,12 @@ public class ResidentsController : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id = entity.Id }, entity);
     }
 
+    /// <summary>
+    /// Метод для обновления данных жильца
+    /// </summary>
+    /// <param name="id">Идентификатор жильца</param>
+    /// <param name="dto">Обновленные данные жильца</param>
+    /// <returns>Статус выполнения операции</returns>
     [HttpPut("{id:int}")]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> Update(uint id, ResidentDto dto)
@@ -113,6 +142,11 @@ public class ResidentsController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>
+    /// Метод для удаления жильца
+    /// </summary>
+    /// <param name="id">Идентификатор жильца</param>
+    /// <returns>Статус выполнения операции</returns>
     [HttpDelete("{id:int}")]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> Delete(uint id)

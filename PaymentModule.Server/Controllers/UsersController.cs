@@ -23,6 +23,10 @@ public class UsersController : ControllerBase
         _httpFactory = httpFactory;
     }
 
+    /// <summary>
+    /// Метод для получения списка всех пользователей
+    /// </summary>
+    /// <returns>Список пользователей с их ролями</returns>
     [HttpGet]
     public async Task<IActionResult> GetAll()
     {
@@ -42,6 +46,11 @@ public class UsersController : ControllerBase
         return Ok(items);
     }
 
+    /// <summary>
+    /// Метод для получения пользователя по идентификатору
+    /// </summary>
+    /// <param name="idUser">Идентификатор пользователя</param>
+    /// <returns>Данные пользователя или код ошибки</returns>
     [HttpGet("{idUser}")]
     public async Task<IActionResult> GetById(string idUser)
     {
@@ -62,6 +71,11 @@ public class UsersController : ControllerBase
         return item is null ? NotFound("Пользователь не найден.") : Ok(item);
     }
 
+    /// <summary>
+    /// Метод для создания нового пользователя
+    /// </summary>
+    /// <param name="dto">Данные пользователя</param>
+    /// <returns>Созданный пользователь или код ошибки</returns>
     [HttpPost]
     public async Task<IActionResult> Create(UserDto dto)
     {
@@ -81,6 +95,12 @@ public class UsersController : ControllerBase
         return CreatedAtAction(nameof(GetById), new { idUser = entity.IdUser }, entity);
     }
 
+    /// <summary>
+    /// Метод для обновления данных пользователя
+    /// </summary>
+    /// <param name="idUser">Идентификатор пользователя</param>
+    /// <param name="dto">Обновленные данные пользователя</param>
+    /// <returns>Статус выполнения операции</returns>
     [HttpPut("{idUser}")]
     public async Task<IActionResult> Update(string idUser, UserDto dto)
     {
@@ -95,6 +115,11 @@ public class UsersController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>
+    /// Метод для удаления пользователя
+    /// </summary>
+    /// <param name="idUser">Идентификатор пользователя</param>
+    /// <returns>Статус выполнения операции</returns>
     [HttpDelete("{idUser}")]
     public async Task<IActionResult> Delete(string idUser)
     {
@@ -107,6 +132,10 @@ public class UsersController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>
+    /// Метод для синхронизации пользователей с внешним сервисом
+    /// </summary>
+    /// <returns>Результат синхронизации со списком добавленных пользователей</returns>
     [HttpPost("sync")]
     public async Task<IActionResult> Sync()
     {

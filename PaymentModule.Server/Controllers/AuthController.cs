@@ -26,6 +26,11 @@ public class AuthController : ControllerBase
         _httpFactory = httpFactory;
     }
 
+    /// <summary>
+    /// Метод для аутентификации пользователя
+    /// </summary>
+    /// <param name="dto">Логин и пароль пользователя</param>
+    /// <returns>JWT токен или код ошибки</returns>
     [HttpPost("login")]
     [AllowAnonymous]
     public async Task<IActionResult> Login(LoginDto dto)
@@ -73,6 +78,10 @@ public class AuthController : ControllerBase
         return Ok(new AuthResponseDto(token, expiresAt, user.IdUser, user.Role.Code, user.ResidentId, fullName, position));
     }
 
+    /// <summary>
+    /// Метод для получения данных текущего авторизованного пользователя
+    /// </summary>
+    /// <returns>Информация о пользователе из JWT токена</returns>
     [HttpGet("me")]
     [Authorize]
     public IActionResult Me()

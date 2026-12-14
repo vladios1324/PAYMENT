@@ -16,6 +16,10 @@ public class PaymentsController : ControllerBase
 
     public PaymentsController(DatabaseManager db) => _db = db;
 
+    /// <summary>
+    /// Метод для получения списка всех платежей
+    /// </summary>
+    /// <returns>Список платежей</returns>
     [HttpGet]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> GetAll()
@@ -40,6 +44,11 @@ public class PaymentsController : ControllerBase
         return Ok(items);
     }
 
+    /// <summary>
+    /// Метод для получения платежей конкретного жильца
+    /// </summary>
+    /// <param name="residentId">Идентификатор жильца</param>
+    /// <returns>Список платежей жильца или код ошибки</returns>
     [HttpGet("resident/{residentId:int}")]
     [Authorize(Roles = "admin,accountant,student")]
     public async Task<IActionResult> GetByResident(uint residentId)
@@ -54,6 +63,10 @@ public class PaymentsController : ControllerBase
         return Ok(items);
     }
 
+    /// <summary>
+    /// Метод для получения списка неподтвержденных платежей
+    /// </summary>
+    /// <returns>Список неподтвержденных платежей</returns>
     [HttpGet("unverified")]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> GetUnverified()
@@ -65,6 +78,11 @@ public class PaymentsController : ControllerBase
         return Ok(items);
     }
 
+    /// <summary>
+    /// Метод для создания нового платежа
+    /// </summary>
+    /// <param name="dto">Данные платежа</param>
+    /// <returns>Созданный платеж или код ошибки</returns>
     [HttpPost]
     [Authorize(Roles = "admin,accountant,student")]
     public async Task<IActionResult> Create(PaymentDto dto)
@@ -89,6 +107,12 @@ public class PaymentsController : ControllerBase
         return CreatedAtAction(nameof(GetByResident), new { residentId = entity.ResidentId }, entity);
     }
 
+    /// <summary>
+    /// Метод для подтверждения или отклонения платежа
+    /// </summary>
+    /// <param name="id">Идентификатор платежа</param>
+    /// <param name="dto">Статус проверки и идентификатор проверяющего</param>
+    /// <returns>Обновленный статус платежа или код ошибки</returns>
     [HttpPatch("{id:long}/verify")]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> Verify(ulong id, PaymentVerifyDto dto)
@@ -104,6 +128,11 @@ public class PaymentsController : ControllerBase
         return Ok(new { entity.Id, entity.IsVerified, entity.VerifiedByUserId });
     }
 
+    /// <summary>
+    /// Метод для удаления платежа
+    /// </summary>
+    /// <param name="id">Идентификатор платежа</param>
+    /// <returns>Статус выполнения операции</returns>
     [HttpDelete("{id:long}")]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> Delete(ulong id)
