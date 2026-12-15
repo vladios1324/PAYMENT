@@ -13,6 +13,14 @@ public static class ResidentContext
         return await response.Content.ReadFromJsonAsync<List<ResidentModel>>(ApiContext.JsonOptions) ?? new();
     }
 
+    public static async Task<SyncResultModel> SyncAsync()
+    {
+        var response = await ApiContext.Client.PostAsync("api/residents/sync", null);
+        if (!response.IsSuccessStatusCode)
+            throw new Exception(await ApiContext.ReadErrorAsync(response));
+        return await response.Content.ReadFromJsonAsync<SyncResultModel>(ApiContext.JsonOptions) ?? new SyncResultModel();
+    }
+
     public static async Task<List<BalanceModel>> GetDebtorsAsync()
     {
         var response = await ApiContext.Client.GetAsync("api/residents/debtors");

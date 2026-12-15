@@ -9,9 +9,17 @@ public partial class ResidentItem : UserControl
     public ResidentItem(ResidentModel resident, string residentLabel)
     {
         InitializeComponent();
-        TitleText.Text = residentLabel;
+
+        var groupPart = !string.IsNullOrWhiteSpace(resident.GroupName) ? $" — группа {resident.GroupName}" : string.Empty;
+        TitleText.Text = $"{residentLabel}{groupPart}";
         TariffText.Text = $"Тариф: {resident.TariffName}";
-        ExtraText.Text = $"Документ льготы: {(string.IsNullOrWhiteSpace(resident.BenefitDoc) ? "не указан" : resident.BenefitDoc)}";
+
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(resident.Phone)) parts.Add($"Тел.: {resident.Phone}");
+        if (!string.IsNullOrWhiteSpace(resident.Email)) parts.Add($"Почта: {resident.Email}");
+        parts.Add($"Льгота: {(string.IsNullOrWhiteSpace(resident.BenefitDoc) ? "не указана" : resident.BenefitDoc)}");
+
+        ExtraText.Text = string.Join(" | ", parts);
         AmountText.Text = $"{resident.TariffTotal:N2} ₽";
     }
 
@@ -21,8 +29,9 @@ public partial class ResidentItem : UserControl
         var displayName = !string.IsNullOrWhiteSpace(debtor.FullName)
             ? debtor.FullName
             : (!string.IsNullOrWhiteSpace(debtor.IdUser) ? debtor.IdUser : $"Жилец {debtor.ResidentId}");
+        var groupPart = !string.IsNullOrWhiteSpace(debtor.GroupName) ? $" — группа {debtor.GroupName}" : string.Empty;
 
-        TitleText.Text = $"{displayName} (карта {debtor.ResidentId})";
+        TitleText.Text = $"{displayName}{groupPart}";
         TariffText.Text = $"Тариф: {debtor.CategoryName}";
         ExtraText.Text = $"Начислено: {debtor.TotalCharged:N2} ₽ | Оплачено: {debtor.TotalPaidVerified:N2} ₽";
         AmountText.Text = $"Долг: {debtor.Balance:N2} ₽";

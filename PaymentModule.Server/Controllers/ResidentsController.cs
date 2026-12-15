@@ -13,48 +13,70 @@ namespace PaymentModule.Server.Controllers;
 public class ResidentsController : ControllerBase
 {
     private readonly DatabaseManager _db;
+    private readonly IConfiguration _config;
     private readonly ExternalDirectoryService _directory;
 
-    public ResidentsController(DatabaseManager db, ExternalDirectoryService directory)
+    public ResidentsController(
+        DatabaseManager db,
+        IConfiguration config,
+        ExternalDirectoryService directory)
     {
         _db = db;
+        _config = config;
         _directory = directory;
     }
 
     /// <summary>
-    /// Метод для получения списка всех жильцов
+    /// Получение всех жильцов с автосинхронизацией проживающих из внешнего API студентов
     /// </summary>
-    /// <returns>Список жильцов с тарифом и ФИО из внешнего API</returns>
     [HttpGet]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> GetAll()
     {
-        var names = await _directory.GetAllNamesAsync();
+        var studentsMap = await EnsureDormitoryStudentsSyncedAsync(forceRefresh: false);
+
         var residents = await _db.Residents
             .Include(r => r.Tariff)
             .Include(r => r.User)
             .ToListAsync();
 
-        var items = residents.Select(r => new
+        var items = residents.Select(r =>
         {
-            r.Id,
-            IdUser = r.User?.IdUser,
-            FullName = r.User?.IdUser != null ? names.GetValueOrDefault(r.User.IdUser) : null,
-            r.TariffId,
-            TariffName = r.Tariff.CategoryName,
-            TariffTotal = r.Tariff.RentAmount + r.Tariff.UtilitiesAmount,
-            r.BenefitDoc,
-            r.SyncedAt,
-            r.CreatedAt
+            ExternalPersonInfo? ext = null;
+            if (r.User?.IdUser != null)
+                studentsMap.TryGetValue(r.User.IdUser, out ext);
+
+            return new
+            {
+                r.Id,
+                IdUser = r.User?.IdUser,
+                FullName = ext?.FullName,
+                GroupName = ext?.GroupName,
+                Email = ext?.Email,
+                Phone = ext?.Phone,
+                r.TariffId,
+                TariffName = r.Tariff.CategoryName,
+                TariffTotal = r.Tariff.RentAmount + r.Tariff.UtilitiesAmount,
+                r.BenefitDoc,
+                r.SyncedAt,
+                r.CreatedAt
+            };
         });
+
         return Ok(items);
     }
 
     /// <summary>
-    /// Метод для получения данных жильца по идентификатору
+    /// Принудительная синхронизация проживающих в общежитии из внешнего API студентов
     /// </summary>
-    /// <param name="id">Идентификатор жильца</param>
-    /// <returns>Данные жильца или код ошибки</returns>
+    [HttpPost("sync")]
+    [Authorize(Roles = "admin,accountant")]
+    public async Task<IActionResult> SyncDormitory()
+    {
+        var (total, addedIds) = await SyncDormitoryStudentsInternalAsync(forceRefresh: true);
+        return Ok(new UsersSyncResultDto(total, addedIds.Count, total - addedIds.Count, addedIds));
+    }
+
     [HttpGet("{id:int}")]
     [Authorize(Roles = "admin,accountant,student")]
     public async Task<IActionResult> GetById(uint id)
@@ -70,12 +92,19 @@ public class ResidentsController : ControllerBase
         if (resident is null)
             return NotFound("Жилец не найден.");
 
-        var names = await _directory.GetAllNamesAsync();
+        var studentsMap = await _directory.GetDormitoryStudentsMapAsync();
+        ExternalPersonInfo? ext = null;
+        if (resident.User?.IdUser != null)
+            studentsMap.TryGetValue(resident.User.IdUser, out ext);
+
         return Ok(new
         {
             resident.Id,
             IdUser = resident.User?.IdUser,
-            FullName = resident.User?.IdUser != null ? names.GetValueOrDefault(resident.User.IdUser) : null,
+            FullName = ext?.FullName,
+            GroupName = ext?.GroupName,
+            Email = ext?.Email,
+            Phone = ext?.Phone,
             resident.TariffId,
             TariffName = resident.Tariff.CategoryName,
             TariffTotal = resident.Tariff.RentAmount + resident.Tariff.UtilitiesAmount,
@@ -85,11 +114,6 @@ public class ResidentsController : ControllerBase
         });
     }
 
-    /// <summary>
-    /// Метод для получения баланса жильца
-    /// </summary>
-    /// <param name="id">Идентификатор жильца</param>
-    /// <returns>Баланс жильца или код ошибки</returns>
     [HttpGet("{id:int}/balance")]
     [Authorize(Roles = "admin,accountant,student")]
     public async Task<IActionResult> GetBalance(uint id)
@@ -101,12 +125,17 @@ public class ResidentsController : ControllerBase
         if (balance is null)
             return NotFound("Баланс не найден.");
 
-        var names = await _directory.GetAllNamesAsync();
+        var studentsMap = await _directory.GetDormitoryStudentsMapAsync();
+        ExternalPersonInfo? ext = null;
+        if (balance.IdUser != null)
+            studentsMap.TryGetValue(balance.IdUser, out ext);
+
         return Ok(new
         {
             balance.ResidentId,
             balance.IdUser,
-            FullName = balance.IdUser != null ? names.GetValueOrDefault(balance.IdUser) : null,
+            FullName = ext?.FullName,
+            GroupName = ext?.GroupName,
             balance.TariffId,
             balance.CategoryName,
             balance.TotalCharged,
@@ -115,39 +144,38 @@ public class ResidentsController : ControllerBase
         });
     }
 
-    /// <summary>
-    /// Метод для получения списка должников
-    /// </summary>
-    /// <returns>Список жильцов с положительной задолженностью</returns>
     [HttpGet("debtors")]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> GetDebtors()
     {
-        var names = await _directory.GetAllNamesAsync();
+        var studentsMap = await _directory.GetDormitoryStudentsMapAsync();
         var debtors = await _db.ResidentBalances
             .Where(b => b.Balance > 0)
             .OrderByDescending(b => b.Balance)
             .ToListAsync();
 
-        var items = debtors.Select(b => new
+        var items = debtors.Select(b =>
         {
-            b.ResidentId,
-            b.IdUser,
-            FullName = b.IdUser != null ? names.GetValueOrDefault(b.IdUser) : null,
-            b.TariffId,
-            b.CategoryName,
-            b.TotalCharged,
-            b.TotalPaidVerified,
-            b.Balance
+            ExternalPersonInfo? ext = null;
+            if (b.IdUser != null)
+                studentsMap.TryGetValue(b.IdUser, out ext);
+
+            return new
+            {
+                b.ResidentId,
+                b.IdUser,
+                FullName = ext?.FullName,
+                GroupName = ext?.GroupName,
+                b.TariffId,
+                b.CategoryName,
+                b.TotalCharged,
+                b.TotalPaidVerified,
+                b.Balance
+            };
         });
         return Ok(items);
     }
 
-    /// <summary>
-    /// Метод для добавления нового жильца
-    /// </summary>
-    /// <param name="dto">Данные жильца</param>
-    /// <returns>Созданный жилец</returns>
     [HttpPost]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> Create(ResidentDto dto)
@@ -163,12 +191,6 @@ public class ResidentsController : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id = entity.Id }, entity);
     }
 
-    /// <summary>
-    /// Метод для обновления данных жильца
-    /// </summary>
-    /// <param name="id">Идентификатор жильца</param>
-    /// <param name="dto">Обновленные данные жильца</param>
-    /// <returns>Статус выполнения операции</returns>
     [HttpPut("{id:int}")]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> Update(uint id, ResidentDto dto)
@@ -184,11 +206,6 @@ public class ResidentsController : ControllerBase
         return NoContent();
     }
 
-    /// <summary>
-    /// Метод для удаления жильца
-    /// </summary>
-    /// <param name="id">Идентификатор жильца</param>
-    /// <returns>Статус выполнения операции</returns>
     [HttpDelete("{id:int}")]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> Delete(uint id)
@@ -207,6 +224,76 @@ public class ResidentsController : ControllerBase
         {
             return Conflict("Нельзя удалить жильца с историей операций.");
         }
+    }
+
+    private async Task<Dictionary<string, ExternalPersonInfo>> EnsureDormitoryStudentsSyncedAsync(bool forceRefresh)
+    {
+        await SyncDormitoryStudentsInternalAsync(forceRefresh);
+        return await _directory.GetDormitoryStudentsMapAsync();
+    }
+
+    private async Task<(int Total, List<string> AddedIds)> SyncDormitoryStudentsInternalAsync(bool forceRefresh)
+    {
+        var studentsMap = await _directory.GetDormitoryStudentsMapAsync(forceRefresh);
+        if (studentsMap.Count == 0)
+            return (0, new List<string>());
+
+        var defaultTariffId = _config.GetValue<uint>("StudentsApi:DefaultTariffId", 1);
+        if (!await _db.Tariffs.AnyAsync(t => t.Id == defaultTariffId))
+            defaultTariffId = await _db.Tariffs.Select(t => t.Id).FirstOrDefaultAsync();
+
+        if (defaultTariffId == 0)
+            return (studentsMap.Count, new List<string>());
+
+        var studentRoleId = await _db.Roles
+            .Where(r => r.Code.ToLower() == "student")
+            .Select(r => r.Id)
+            .FirstOrDefaultAsync();
+        if (studentRoleId == 0)
+            studentRoleId = 3u;
+
+        var existingUsers = (await _db.Users.ToListAsync())
+            .ToDictionary(u => u.IdUser, StringComparer.OrdinalIgnoreCase);
+
+        var addedIds = new List<string>();
+        var hasChanges = false;
+
+        foreach (var st in studentsMap.Values)
+        {
+            if (existingUsers.TryGetValue(st.IdUser, out var existing))
+            {
+                if (!existing.ResidentId.HasValue)
+                {
+                    existing.Resident = new Resident
+                    {
+                        TariffId = defaultTariffId,
+                        SyncedAt = DateTime.Now
+                    };
+                    hasChanges = true;
+                }
+                continue;
+            }
+
+            _db.Users.Add(new User
+            {
+                IdUser = st.IdUser,
+                RoleId = studentRoleId,
+                Resident = new Resident
+                {
+                    TariffId = defaultTariffId,
+                    SyncedAt = DateTime.Now
+                },
+                IsActive = true
+            });
+
+            addedIds.Add(st.IdUser);
+            hasChanges = true;
+        }
+
+        if (hasChanges)
+            await _db.SaveChangesAsync();
+
+        return (studentsMap.Count, addedIds);
     }
 
     private bool IsForbiddenForStudent(uint targetResidentId)

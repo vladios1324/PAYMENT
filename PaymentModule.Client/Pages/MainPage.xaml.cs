@@ -247,6 +247,18 @@ public partial class MainPage : Page
             case "Tariffs":
                 MainWindow.Instance.OpenPage(new AddTariffPage());
                 break;
+            case "Residents":
+                try
+                {
+                    var result = await ResidentContext.SyncAsync();
+                    MessageBox.Show($"Из внешнего API получено: {result.TotalReceived}, добавлено новых жильцов: {result.Added}", "Синхронизация жильцов");
+                    await LoadSectionAsync();
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(ex.Message, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                break;
             case "Users":
                 try
                 {
@@ -268,7 +280,7 @@ public partial class MainPage : Page
         MainWindow.Instance.OpenPage(new LoginPage());
     }
 
-    private async Task LoadLookupsAsync(bool isAdmin, bool isStudent)
+    private async Task LoadLookupsAsync(bool isStudent)
     {
         var tariffs = await TariffContext.GetAllAsync();
         _tariffNames = tariffs.ToDictionary(t => t.Id, t => t.CategoryName);
@@ -277,6 +289,7 @@ public partial class MainPage : Page
         if (!isStudent)
         {
             var residents = await ResidentContext.GetAllAsync();
+            _residents = residents;
             foreach (var r in residents)
             {
                 var label = !string.IsNullOrWhiteSpace(r.FullName)
@@ -292,7 +305,7 @@ public partial class MainPage : Page
     private string GetResidentLabel(uint residentId)
     {
         return _residentNames.TryGetValue(residentId, out var name)
-            ? $"{name} (карта {residentId})"
+            ? name
             : $"Жилец {residentId}";
     }
 
@@ -307,11 +320,10 @@ public partial class MainPage : Page
     {
         var user = ApiContext.CurrentUser!;
         var isStudent = user.Role == "student";
-        var isAdmin = user.Role == "admin";
 
         try
         {
-            await LoadLookupsAsync(isAdmin, isStudent);
+            await LoadLookupsAsync(isStudent);
 
             switch (_section)
             {
@@ -346,8 +358,8 @@ public partial class MainPage : Page
 
                 case "Residents":
                     SectionTitle.Text = "Жильцы";
-                    ActionBtn.Visibility = Visibility.Collapsed;
-                    _residents = await ResidentContext.GetAllAsync();
+                    ActionBtn.Visibility = isStudent ? Visibility.Collapsed : Visibility.Visible;
+                    ActionBtn.Content = "Синхронизировать жильцов";
                     _baseSummary = $"Всего жильцов: {_residents.Count}";
                     break;
 
@@ -448,7 +460,7 @@ public partial class MainPage : Page
                 foreach (var r in _residents)
                 {
                     var resName = GetResidentLabel(r.Id);
-                    var hay = $"{r.Id} {resName} {r.TariffName} {r.BenefitDoc} {r.TariffTotal}".ToLowerInvariant();
+                    var hay = $"{r.Id} {resName} {r.GroupName} {r.Email} {r.Phone} {r.TariffName} {r.BenefitDoc} {r.TariffTotal}".ToLowerInvariant();
                     if (!string.IsNullOrEmpty(query) && !hay.Contains(query)) continue;
 
                     ItemsContainer.Children.Add(new ResidentItem(r, resName));
@@ -460,7 +472,7 @@ public partial class MainPage : Page
                 total = _debtors.Count;
                 foreach (var d in _debtors)
                 {
-                    var hay = $"{d.ResidentId} {d.FullName} {d.IdUser} {d.CategoryName} {d.Balance}".ToLowerInvariant();
+                    var hay = $"{d.ResidentId} {d.FullName} {d.GroupName} {d.IdUser} {d.CategoryName} {d.Balance}".ToLowerInvariant();
                     if (!string.IsNullOrEmpty(query) && !hay.Contains(query)) continue;
 
                     ItemsContainer.Children.Add(new ResidentItem(d));

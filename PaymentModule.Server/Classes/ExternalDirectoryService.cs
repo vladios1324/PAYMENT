@@ -4,7 +4,13 @@ using System.Text.Json;
 
 namespace PaymentModule.Server.Classes;
 
-public record ExternalPersonInfo(string IdUser, string RoleCode, string? FullName, string? GroupName = null);
+public record ExternalPersonInfo(
+    string IdUser,
+    string RoleCode,
+    string? FullName,
+    string? GroupName = null,
+    string? Email = null,
+    string? Phone = null);
 
 public class ExternalDirectoryService
 {
@@ -12,7 +18,8 @@ public class ExternalDirectoryService
     private readonly IHttpClientFactory _httpFactory;
     private readonly SemaphoreSlim _lock = new(1, 1);
 
-    private Dictionary<string, string> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> _namesCache = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, ExternalPersonInfo> _studentsCache = new(StringComparer.OrdinalIgnoreCase);
     private DateTime _cacheExpiresAt = DateTime.MinValue;
 
     public ExternalDirectoryService(IConfiguration config, IHttpClientFactory httpFactory)
@@ -23,38 +30,52 @@ public class ExternalDirectoryService
 
     public async Task<Dictionary<string, string>> GetAllNamesAsync(bool forceRefresh = false)
     {
-        if (!forceRefresh && DateTime.UtcNow < _cacheExpiresAt && _cache.Count > 0)
-            return _cache;
+        await EnsureCacheLoadedAsync(forceRefresh);
+        return _namesCache;
+    }
+
+    public async Task<Dictionary<string, ExternalPersonInfo>> GetDormitoryStudentsMapAsync(bool forceRefresh = false)
+    {
+        await EnsureCacheLoadedAsync(forceRefresh);
+        return _studentsCache;
+    }
+
+    private async Task EnsureCacheLoadedAsync(bool forceRefresh)
+    {
+        if (!forceRefresh && DateTime.UtcNow < _cacheExpiresAt && (_namesCache.Count > 0 || _studentsCache.Count > 0))
+            return;
 
         await _lock.WaitAsync();
         try
         {
-            if (!forceRefresh && DateTime.UtcNow < _cacheExpiresAt && _cache.Count > 0)
-                return _cache;
+            if (!forceRefresh && DateTime.UtcNow < _cacheExpiresAt && (_namesCache.Count > 0 || _studentsCache.Count > 0))
+                return;
 
-            var fresh = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var freshNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var freshStudents = new Dictionary<string, ExternalPersonInfo>(StringComparer.OrdinalIgnoreCase);
 
             var employees = await FetchEmployeesAsync();
             foreach (var emp in employees)
             {
                 if (!string.IsNullOrWhiteSpace(emp.FullName))
-                    fresh[emp.IdUser] = emp.FullName;
+                    freshNames[emp.IdUser] = emp.FullName;
             }
 
             var students = await FetchDormitoryStudentsAsync();
             foreach (var st in students)
             {
+                freshStudents[st.IdUser] = st;
                 if (!string.IsNullOrWhiteSpace(st.FullName))
-                    fresh[st.IdUser] = st.FullName;
+                    freshNames[st.IdUser] = st.FullName;
             }
 
-            if (fresh.Count > 0)
-            {
-                _cache = fresh;
+            if (freshNames.Count > 0)
+                _namesCache = freshNames;
+            if (freshStudents.Count > 0)
+                _studentsCache = freshStudents;
+
+            if (freshNames.Count > 0 || freshStudents.Count > 0)
                 _cacheExpiresAt = DateTime.UtcNow.AddMinutes(5);
-            }
-
-            return _cache;
         }
         finally
         {
@@ -114,7 +135,7 @@ public class ExternalDirectoryService
                     list.Add(new ExternalPersonInfo(idUser, roleCode, fullName));
                 }
             }
-            catch (HttpRequestException)
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
             {
             }
         }
@@ -128,8 +149,8 @@ public class ExternalDirectoryService
 
         if (_config.GetValue<bool>("StudentsApi:UseMockMode"))
         {
-            list.Add(new ExternalPersonInfo("stud_101", "student", "Смирнов Алексей Дмитриевич", "ИС-23-1"));
-            list.Add(new ExternalPersonInfo("stud_102", "student", "Кузнецова Дарья Андреевна", "ИС-23-2"));
+            list.Add(new ExternalPersonInfo("stud_101", "student", "Смирнов Алексей Дмитриевич", "ИС-23-1", "smirnov@mail.ru", "+7 900 111-22-33"));
+            list.Add(new ExternalPersonInfo("stud_102", "student", "Кузнецова Дарья Андреевна", "ИС-23-2", "kuznetsova@mail.ru", "+7 900 444-55-66"));
             return list;
         }
 
@@ -164,10 +185,12 @@ public class ExternalDirectoryService
 
                 var fullName = ReadField(el, "fullName", "full_name");
                 var groupName = ReadField(el, "groupName", "group_name");
-                list.Add(new ExternalPersonInfo(idUser, "student", fullName, groupName));
+                var email = ReadField(el, "email");
+                var phone = ReadField(el, "phone");
+                list.Add(new ExternalPersonInfo(idUser, "student", fullName, groupName, email, phone));
             }
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
         }
 
@@ -188,7 +211,7 @@ public class ExternalDirectoryService
             using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
             return ReadField(doc.RootElement, "token", "accessToken", "access_token", "jwt");
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             return null;
         }
@@ -211,7 +234,7 @@ public class ExternalDirectoryService
             using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
             return ReadField(doc.RootElement, "token", "accessToken", "access_token", "jwt");
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             return null;
         }
