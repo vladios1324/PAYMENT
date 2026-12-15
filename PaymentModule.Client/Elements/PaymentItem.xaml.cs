@@ -38,7 +38,11 @@ public partial class PaymentItem : UserControl
 
         if (payment.IsVerified)
         {
-            StatusText.Text = $"Подтвержден ({payment.VerifiedByUserId ?? "бухгалтерия"})";
+            var verifier = !string.IsNullOrWhiteSpace(payment.VerifiedByName)
+                ? payment.VerifiedByName
+                : (payment.VerifiedByUserId ?? "бухгалтерия");
+
+            StatusText.Text = $"Подтвержден ({verifier})";
             StatusText.Foreground = (Brush)FindResource("SuccessBrush");
             VerifyBtn.Visibility = Visibility.Collapsed;
         }

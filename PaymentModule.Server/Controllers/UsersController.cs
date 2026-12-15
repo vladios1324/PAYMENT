@@ -17,35 +17,41 @@ public class UsersController : ControllerBase
     private readonly DatabaseManager _db;
     private readonly IConfiguration _config;
     private readonly IHttpClientFactory _httpFactory;
+    private readonly ExternalDirectoryService _directory;
 
-    public UsersController(DatabaseManager db, IConfiguration config, IHttpClientFactory httpFactory)
+    public UsersController(
+        DatabaseManager db,
+        IConfiguration config,
+        IHttpClientFactory httpFactory,
+        ExternalDirectoryService directory)
     {
         _db = db;
         _config = config;
         _httpFactory = httpFactory;
+        _directory = directory;
     }
 
     /// <summary>
     /// Метод для получения списка всех пользователей
     /// </summary>
-    /// <returns>Список пользователей с их ролями и ФИО</returns>
+    /// <returns>Список пользователей с ролями и ФИО из внешнего API</returns>
     [HttpGet]
     public async Task<IActionResult> GetAll()
     {
-        var items = await _db.Users
-            .Include(u => u.Role)
-            .Select(u => new
-            {
-                u.IdUser,
-                u.FullName,
-                u.RoleId,
-                RoleCode = u.Role.Code,
-                RoleName = u.Role.Name,
-                u.ResidentId,
-                u.IsActive,
-                u.CreatedAt
-            })
-            .ToListAsync();
+        var names = await _directory.GetEmployeeNamesAsync();
+        var users = await _db.Users.Include(u => u.Role).ToListAsync();
+
+        var items = users.Select(u => new
+        {
+            u.IdUser,
+            FullName = names.GetValueOrDefault(u.IdUser),
+            u.RoleId,
+            RoleCode = u.Role.Code,
+            RoleName = u.Role.Name,
+            u.ResidentId,
+            u.IsActive,
+            u.CreatedAt
+        });
         return Ok(items);
     }
 
@@ -57,22 +63,25 @@ public class UsersController : ControllerBase
     [HttpGet("{idUser}")]
     public async Task<IActionResult> GetById(string idUser)
     {
-        var item = await _db.Users
+        var user = await _db.Users
             .Include(u => u.Role)
-            .Where(u => u.IdUser == idUser)
-            .Select(u => new
-            {
-                u.IdUser,
-                u.FullName,
-                u.RoleId,
-                RoleCode = u.Role.Code,
-                RoleName = u.Role.Name,
-                u.ResidentId,
-                u.IsActive,
-                u.CreatedAt
-            })
-            .FirstOrDefaultAsync();
-        return item is null ? NotFound("Пользователь не найден.") : Ok(item);
+            .FirstOrDefaultAsync(u => u.IdUser == idUser);
+
+        if (user is null)
+            return NotFound("Пользователь не найден.");
+
+        var names = await _directory.GetEmployeeNamesAsync();
+        return Ok(new
+        {
+            user.IdUser,
+            FullName = names.GetValueOrDefault(user.IdUser),
+            user.RoleId,
+            RoleCode = user.Role.Code,
+            RoleName = user.Role.Name,
+            user.ResidentId,
+            user.IsActive,
+            user.CreatedAt
+        });
     }
 
     /// <summary>
@@ -143,12 +152,12 @@ public class UsersController : ControllerBase
     [HttpPost("sync")]
     public async Task<IActionResult> Sync()
     {
-        var externalUsers = new List<(string IdUser, string RoleCode, string? FullName)>();
+        var externalUsers = new List<(string IdUser, string RoleCode)>();
 
         if (_config.GetValue<bool>("ExternalAuth:UseMockMode"))
         {
-            externalUsers.Add(("empl_1", "admin", "Иванов Иван Иванович"));
-            externalUsers.Add(("empl_10", "accountant", "Петрова Мария Сергеевна"));
+            externalUsers.Add(("empl_1", "admin"));
+            externalUsers.Add(("empl_10", "accountant"));
         }
         else
         {
@@ -198,56 +207,47 @@ public class UsersController : ControllerBase
                         ? rawId
                         : $"empl_{rawId}";
 
-                    var fullName = ReadField(el, "fullName", "full_name");
-                    externalUsers.Add((idUser, roleCode, fullName));
+                    externalUsers.Add((idUser, roleCode));
                 }
             }
         }
 
         var rolesByCode = await _db.Roles.ToDictionaryAsync(r => r.Code.ToLower(), r => r.Id);
         var defaultRoleId = rolesByCode.GetValueOrDefault("accountant", 2u);
-        var existingUsers = (await _db.Users.ToListAsync())
-            .ToDictionary(u => u.IdUser, StringComparer.OrdinalIgnoreCase);
+        var existingIds = (await _db.Users.Select(u => u.IdUser).ToListAsync())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var addedIds = new List<string>();
-        var hasChanges = false;
 
         foreach (var ext in externalUsers)
         {
-            if (existingUsers.TryGetValue(ext.IdUser, out var existing))
-            {
-                if (!string.IsNullOrWhiteSpace(ext.FullName) && existing.FullName != ext.FullName)
-                {
-                    existing.FullName = ext.FullName;
-                    hasChanges = true;
-                }
+            if (existingIds.Contains(ext.IdUser))
                 continue;
-            }
 
             var newUser = new User
             {
                 IdUser = ext.IdUser,
-                FullName = ext.FullName,
                 RoleId = rolesByCode.GetValueOrDefault(ext.RoleCode, defaultRoleId),
                 ResidentId = null,
                 IsActive = true
             };
 
             _db.Users.Add(newUser);
-            existingUsers[ext.IdUser] = newUser;
+            existingIds.Add(ext.IdUser);
             addedIds.Add(ext.IdUser);
-            hasChanges = true;
         }
 
-        if (hasChanges)
+        if (addedIds.Count > 0)
             await _db.SaveChangesAsync();
+
+        await _directory.GetEmployeeNamesAsync(forceRefresh: true);
 
         return Ok(new UsersSyncResultDto(externalUsers.Count, addedIds.Count, externalUsers.Count - addedIds.Count, addedIds));
     }
 
     private async Task<string?> GetExternalTokenAsync(HttpClient client)
     {
-        var tokenEndpoint = _config["ExternalAuth:TokenEndpoint"] ?? "/api/auth/employee/login";
+        var tokenEndpoint = _config["ExternalAuth:TokenEndpoint"] ?? "/api/auth/organization/login";
         var login = _config["ExternalAuth:ServiceLogin"];
         var password = _config["ExternalAuth:ServicePassword"];
 

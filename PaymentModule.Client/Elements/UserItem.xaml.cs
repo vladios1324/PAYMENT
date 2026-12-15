@@ -26,8 +26,9 @@ public partial class UserItem : UserControl
         _onChanged = onChanged;
         _onSelectionChanged = onSelectionChanged;
 
-        TitleText.Text = $"{user.IdUser} — {user.RoleName}";
-        MetaText.Text = $"Карточка жильца: {(user.ResidentId.HasValue ? $"карта {user.ResidentId}" : "не привязана")} | Статус: {(user.IsActive ? "Активен" : "Отключен")}";
+        var displayName = string.IsNullOrWhiteSpace(user.FullName) ? user.IdUser : user.FullName;
+        TitleText.Text = $"{displayName} — {user.RoleName}";
+        MetaText.Text = $"Логин: {user.IdUser} | Карточка жильца: {(user.ResidentId.HasValue ? $"карта {user.ResidentId}" : "не привязана")} | Статус: {(user.IsActive ? "Активен" : "Отключен")}";
         ToggleBtn.Content = user.IsActive ? "Отключить" : "Активировать";
     }
 

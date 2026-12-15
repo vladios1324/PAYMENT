@@ -13,8 +13,13 @@ namespace PaymentModule.Server.Controllers;
 public class PaymentsController : ControllerBase
 {
     private readonly DatabaseManager _db;
+    private readonly ExternalDirectoryService _directory;
 
-    public PaymentsController(DatabaseManager db) => _db = db;
+    public PaymentsController(DatabaseManager db, ExternalDirectoryService directory)
+    {
+        _db = db;
+        _directory = directory;
+    }
 
     /// <summary>
     /// Метод для получения списка всех платежей
@@ -24,23 +29,24 @@ public class PaymentsController : ControllerBase
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> GetAll()
     {
-        var items = await _db.Payments
-            .OrderByDescending(p => p.CreatedAt)
-            .Select(p => new
-            {
-                p.Id,
-                p.ResidentId,
-                p.ChargeId,
-                p.Amount,
-                p.ServiceRecipient,
-                p.PaymentPurpose,
-                p.ReceiptNumber,
-                p.ReceiptUrl,
-                p.IsVerified,
-                p.VerifiedByUserId,
-                p.CreatedAt
-            })
-            .ToListAsync();
+        var names = await _directory.GetEmployeeNamesAsync();
+        var payments = await _db.Payments.OrderByDescending(p => p.CreatedAt).ToListAsync();
+
+        var items = payments.Select(p => new
+        {
+            p.Id,
+            p.ResidentId,
+            p.ChargeId,
+            p.Amount,
+            p.ServiceRecipient,
+            p.PaymentPurpose,
+            p.ReceiptNumber,
+            p.ReceiptUrl,
+            p.IsVerified,
+            p.VerifiedByUserId,
+            VerifiedByName = p.VerifiedByUserId != null ? names.GetValueOrDefault(p.VerifiedByUserId) : null,
+            p.CreatedAt
+        });
         return Ok(items);
     }
 
@@ -56,10 +62,27 @@ public class PaymentsController : ControllerBase
         if (IsForbiddenForStudent(residentId))
             return Forbid();
 
-        var items = await _db.Payments
+        var names = await _directory.GetEmployeeNamesAsync();
+        var payments = await _db.Payments
             .Where(p => p.ResidentId == residentId)
             .OrderByDescending(p => p.CreatedAt)
             .ToListAsync();
+
+        var items = payments.Select(p => new
+        {
+            p.Id,
+            p.ResidentId,
+            p.ChargeId,
+            p.Amount,
+            p.ServiceRecipient,
+            p.PaymentPurpose,
+            p.ReceiptNumber,
+            p.ReceiptUrl,
+            p.IsVerified,
+            p.VerifiedByUserId,
+            VerifiedByName = p.VerifiedByUserId != null ? names.GetValueOrDefault(p.VerifiedByUserId) : null,
+            p.CreatedAt
+        });
         return Ok(items);
     }
 

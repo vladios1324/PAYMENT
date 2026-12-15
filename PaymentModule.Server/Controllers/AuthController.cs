@@ -17,13 +17,20 @@ public class AuthController : ControllerBase
     private readonly JwtToken _jwt;
     private readonly IConfiguration _config;
     private readonly IHttpClientFactory _httpFactory;
+    private readonly ExternalDirectoryService _directory;
 
-    public AuthController(DatabaseManager db, JwtToken jwt, IConfiguration config, IHttpClientFactory httpFactory)
+    public AuthController(
+        DatabaseManager db,
+        JwtToken jwt,
+        IConfiguration config,
+        IHttpClientFactory httpFactory,
+        ExternalDirectoryService directory)
     {
         _db = db;
         _jwt = jwt;
         _config = config;
         _httpFactory = httpFactory;
+        _directory = directory;
     }
 
     /// <summary>
@@ -42,6 +49,8 @@ public class AuthController : ControllerBase
         if (_config.GetValue<bool>("ExternalAuth:UseMockMode"))
         {
             externalUserId = dto.Login;
+            var names = await _directory.GetEmployeeNamesAsync();
+            names.TryGetValue(externalUserId, out fullName);
         }
         else
         {
@@ -91,7 +100,6 @@ public class AuthController : ControllerBase
             user = new User
             {
                 IdUser = externalUserId!,
-                FullName = fullName,
                 RoleId = role.Id,
                 Role = role,
                 ResidentId = null,
@@ -101,16 +109,9 @@ public class AuthController : ControllerBase
             _db.Users.Add(user);
             await _db.SaveChangesAsync();
         }
-        else
+        else if (user.IsActive != true)
         {
-            if (user.IsActive != true)
-                return StatusCode(StatusCodes.Status403Forbidden, "Пользователь отключен.");
-
-            if (!string.IsNullOrWhiteSpace(fullName) && user.FullName != fullName)
-            {
-                user.FullName = fullName;
-                await _db.SaveChangesAsync();
-            }
+            return StatusCode(StatusCodes.Status403Forbidden, "Пользователь отключен.");
         }
 
         var (token, expiresAt) = _jwt.Generate(user, fullName, position);

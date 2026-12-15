@@ -16,6 +16,7 @@ builder.Services.AddDbContext<DatabaseManager>(options =>
         mySql => mySql.EnableRetryOnFailure()));
 
 builder.Services.AddSingleton<JwtToken>();
+builder.Services.AddSingleton<ExternalDirectoryService>();
 
 builder.Services.AddHttpClient("ExternalAuth", client =>
 {

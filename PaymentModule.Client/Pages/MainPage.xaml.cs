@@ -280,7 +280,7 @@ public partial class MainPage : Page
             foreach (var u in users)
             {
                 if (u.ResidentId.HasValue && !_residentNames.ContainsKey(u.ResidentId.Value))
-                    _residentNames[u.ResidentId.Value] = u.IdUser;
+                    _residentNames[u.ResidentId.Value] = string.IsNullOrWhiteSpace(u.FullName) ? u.IdUser : u.FullName;
             }
         }
         else if (!isStudent)
@@ -296,8 +296,8 @@ public partial class MainPage : Page
 
     private string GetResidentLabel(uint residentId)
     {
-        return _residentNames.TryGetValue(residentId, out var login)
-            ? $"{login} (карта {residentId})"
+        return _residentNames.TryGetValue(residentId, out var name)
+            ? $"{name} (карта {residentId})"
             : $"Жилец {residentId}";
     }
 
@@ -440,7 +440,7 @@ public partial class MainPage : Page
                 {
                     var resName = GetResidentLabel(p.ResidentId);
                     var statusText = p.IsVerified ? "подтвержден" : "ожидает проверки";
-                    var hay = $"{p.Id} {resName} {p.ServiceRecipient} {p.ReceiptNumber} {p.PaymentPurpose} {p.Amount} {statusText}".ToLowerInvariant();
+                    var hay = $"{p.Id} {resName} {p.ServiceRecipient} {p.ReceiptNumber} {p.PaymentPurpose} {p.Amount} {p.VerifiedByName} {statusText}".ToLowerInvariant();
                     if (!string.IsNullOrEmpty(query) && !hay.Contains(query)) continue;
 
                     ItemsContainer.Children.Add(new PaymentItem(p, resName, !isStudent, LoadSectionAsync, UpdateSelectionState));
@@ -500,7 +500,7 @@ public partial class MainPage : Page
                 foreach (var u in _users)
                 {
                     var statusText = u.IsActive ? "активен" : "отключен";
-                    var hay = $"{u.IdUser} {u.RoleName} {u.RoleCode} {u.ResidentId} {statusText}".ToLowerInvariant();
+                    var hay = $"{u.FullName} {u.IdUser} {u.RoleName} {u.RoleCode} {u.ResidentId} {statusText}".ToLowerInvariant();
                     if (!string.IsNullOrEmpty(query) && !hay.Contains(query)) continue;
 
                     ItemsContainer.Children.Add(new UserItem(u, LoadSectionAsync, UpdateSelectionState));
