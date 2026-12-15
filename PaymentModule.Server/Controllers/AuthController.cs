@@ -71,8 +71,47 @@ public class AuthController : ControllerBase
         }
 
         var user = await _db.Users.Include(u => u.Role).FirstOrDefaultAsync(u => u.IdUser == externalUserId);
-        if (user is null || user.IsActive != true)
-            return StatusCode(StatusCodes.Status403Forbidden, "Пользователь не найден или отключен.");
+
+        if (user is null)
+        {
+            var roleCode = position?.Trim().ToLower() switch
+            {
+                "администратор" => "admin",
+                "бухгалтер" => "accountant",
+                _ => null
+            };
+
+            if (roleCode is null)
+                return StatusCode(StatusCodes.Status403Forbidden, $"Нет доступа для должности «{position}».");
+
+            var role = await _db.Roles.FirstOrDefaultAsync(r => r.Code.ToLower() == roleCode);
+            if (role is null)
+                return StatusCode(StatusCodes.Status500InternalServerError, $"Роль '{roleCode}' не найдена в БД.");
+
+            user = new User
+            {
+                IdUser = externalUserId!,
+                FullName = fullName,
+                RoleId = role.Id,
+                Role = role,
+                ResidentId = null,
+                IsActive = true
+            };
+
+            _db.Users.Add(user);
+            await _db.SaveChangesAsync();
+        }
+        else
+        {
+            if (user.IsActive != true)
+                return StatusCode(StatusCodes.Status403Forbidden, "Пользователь отключен.");
+
+            if (!string.IsNullOrWhiteSpace(fullName) && user.FullName != fullName)
+            {
+                user.FullName = fullName;
+                await _db.SaveChangesAsync();
+            }
+        }
 
         var (token, expiresAt) = _jwt.Generate(user, fullName, position);
         return Ok(new AuthResponseDto(token, expiresAt, user.IdUser, user.Role.Code, user.ResidentId, fullName, position));
