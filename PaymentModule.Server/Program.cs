@@ -25,6 +25,13 @@ builder.Services.AddHttpClient("ExternalAuth", client =>
         client.BaseAddress = new Uri(baseUrl);
 });
 
+builder.Services.AddHttpClient("StudentsApi", client =>
+{
+    var baseUrl = builder.Configuration["StudentsApi:BaseUrl"];
+    if (!string.IsNullOrWhiteSpace(baseUrl))
+        client.BaseAddress = new Uri(baseUrl);
+});
+
 builder.Services.AddControllers()
     .AddJsonOptions(o => o.JsonSerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles);
 

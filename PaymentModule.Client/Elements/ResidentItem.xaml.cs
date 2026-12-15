@@ -18,9 +18,11 @@ public partial class ResidentItem : UserControl
     public ResidentItem(BalanceModel debtor)
     {
         InitializeComponent();
-        TitleText.Text = string.IsNullOrWhiteSpace(debtor.IdUser)
-            ? $"Жилец {debtor.ResidentId} (без аккаунта)"
-            : $"{debtor.IdUser} (карта {debtor.ResidentId})";
+        var displayName = !string.IsNullOrWhiteSpace(debtor.FullName)
+            ? debtor.FullName
+            : (!string.IsNullOrWhiteSpace(debtor.IdUser) ? debtor.IdUser : $"Жилец {debtor.ResidentId}");
+
+        TitleText.Text = $"{displayName} (карта {debtor.ResidentId})";
         TariffText.Text = $"Тариф: {debtor.CategoryName}";
         ExtraText.Text = $"Начислено: {debtor.TotalCharged:N2} ₽ | Оплачено: {debtor.TotalPaidVerified:N2} ₽";
         AmountText.Text = $"Долг: {debtor.Balance:N2} ₽";

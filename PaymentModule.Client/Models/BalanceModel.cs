@@ -4,6 +4,7 @@ public class BalanceModel
 {
     public uint ResidentId { get; set; }
     public string? IdUser { get; set; }
+    public string? FullName { get; set; }
     public uint TariffId { get; set; }
     public string CategoryName { get; set; } = string.Empty;
     public decimal TotalCharged { get; set; }

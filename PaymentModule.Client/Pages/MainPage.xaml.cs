@@ -274,22 +274,17 @@ public partial class MainPage : Page
         _tariffNames = tariffs.ToDictionary(t => t.Id, t => t.CategoryName);
 
         _residentNames.Clear();
-        if (isAdmin)
+        if (!isStudent)
         {
-            var users = await UserContext.GetAllAsync();
-            foreach (var u in users)
+            var residents = await ResidentContext.GetAllAsync();
+            foreach (var r in residents)
             {
-                if (u.ResidentId.HasValue && !_residentNames.ContainsKey(u.ResidentId.Value))
-                    _residentNames[u.ResidentId.Value] = string.IsNullOrWhiteSpace(u.FullName) ? u.IdUser : u.FullName;
-            }
-        }
-        else if (!isStudent)
-        {
-            var debtors = await ResidentContext.GetDebtorsAsync();
-            foreach (var d in debtors)
-            {
-                if (!string.IsNullOrWhiteSpace(d.IdUser) && !_residentNames.ContainsKey(d.ResidentId))
-                    _residentNames[d.ResidentId] = d.IdUser;
+                var label = !string.IsNullOrWhiteSpace(r.FullName)
+                    ? r.FullName
+                    : (!string.IsNullOrWhiteSpace(r.IdUser) ? r.IdUser : null);
+
+                if (!string.IsNullOrWhiteSpace(label))
+                    _residentNames[r.Id] = label;
             }
         }
     }
@@ -465,7 +460,7 @@ public partial class MainPage : Page
                 total = _debtors.Count;
                 foreach (var d in _debtors)
                 {
-                    var hay = $"{d.ResidentId} {d.IdUser} {d.CategoryName} {d.Balance}".ToLowerInvariant();
+                    var hay = $"{d.ResidentId} {d.FullName} {d.IdUser} {d.CategoryName} {d.Balance}".ToLowerInvariant();
                     if (!string.IsNullOrEmpty(query) && !hay.Contains(query)) continue;
 
                     ItemsContainer.Children.Add(new ResidentItem(d));

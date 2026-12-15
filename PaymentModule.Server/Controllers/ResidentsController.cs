@@ -13,30 +13,40 @@ namespace PaymentModule.Server.Controllers;
 public class ResidentsController : ControllerBase
 {
     private readonly DatabaseManager _db;
+    private readonly ExternalDirectoryService _directory;
 
-    public ResidentsController(DatabaseManager db) => _db = db;
+    public ResidentsController(DatabaseManager db, ExternalDirectoryService directory)
+    {
+        _db = db;
+        _directory = directory;
+    }
 
     /// <summary>
     /// Метод для получения списка всех жильцов
     /// </summary>
-    /// <returns>Список жильцов с информацией о тарифе</returns>
+    /// <returns>Список жильцов с тарифом и ФИО из внешнего API</returns>
     [HttpGet]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> GetAll()
     {
-        var items = await _db.Residents
+        var names = await _directory.GetAllNamesAsync();
+        var residents = await _db.Residents
             .Include(r => r.Tariff)
-            .Select(r => new
-            {
-                r.Id,
-                r.TariffId,
-                TariffName = r.Tariff.CategoryName,
-                TariffTotal = r.Tariff.RentAmount + r.Tariff.UtilitiesAmount,
-                r.BenefitDoc,
-                r.SyncedAt,
-                r.CreatedAt
-            })
+            .Include(r => r.User)
             .ToListAsync();
+
+        var items = residents.Select(r => new
+        {
+            r.Id,
+            IdUser = r.User?.IdUser,
+            FullName = r.User?.IdUser != null ? names.GetValueOrDefault(r.User.IdUser) : null,
+            r.TariffId,
+            TariffName = r.Tariff.CategoryName,
+            TariffTotal = r.Tariff.RentAmount + r.Tariff.UtilitiesAmount,
+            r.BenefitDoc,
+            r.SyncedAt,
+            r.CreatedAt
+        });
         return Ok(items);
     }
 
@@ -52,22 +62,27 @@ public class ResidentsController : ControllerBase
         if (IsForbiddenForStudent(id))
             return Forbid();
 
-        var item = await _db.Residents
+        var resident = await _db.Residents
             .Include(r => r.Tariff)
-            .Where(r => r.Id == id)
-            .Select(r => new
-            {
-                r.Id,
-                r.TariffId,
-                TariffName = r.Tariff.CategoryName,
-                TariffTotal = r.Tariff.RentAmount + r.Tariff.UtilitiesAmount,
-                r.BenefitDoc,
-                r.SyncedAt,
-                r.CreatedAt
-            })
-            .FirstOrDefaultAsync();
+            .Include(r => r.User)
+            .FirstOrDefaultAsync(r => r.Id == id);
 
-        return item is null ? NotFound("Жилец не найден.") : Ok(item);
+        if (resident is null)
+            return NotFound("Жилец не найден.");
+
+        var names = await _directory.GetAllNamesAsync();
+        return Ok(new
+        {
+            resident.Id,
+            IdUser = resident.User?.IdUser,
+            FullName = resident.User?.IdUser != null ? names.GetValueOrDefault(resident.User.IdUser) : null,
+            resident.TariffId,
+            TariffName = resident.Tariff.CategoryName,
+            TariffTotal = resident.Tariff.RentAmount + resident.Tariff.UtilitiesAmount,
+            resident.BenefitDoc,
+            resident.SyncedAt,
+            resident.CreatedAt
+        });
     }
 
     /// <summary>
@@ -83,7 +98,21 @@ public class ResidentsController : ControllerBase
             return Forbid();
 
         var balance = await _db.ResidentBalances.FirstOrDefaultAsync(b => b.ResidentId == id);
-        return balance is null ? NotFound("Баланс не найден.") : Ok(balance);
+        if (balance is null)
+            return NotFound("Баланс не найден.");
+
+        var names = await _directory.GetAllNamesAsync();
+        return Ok(new
+        {
+            balance.ResidentId,
+            balance.IdUser,
+            FullName = balance.IdUser != null ? names.GetValueOrDefault(balance.IdUser) : null,
+            balance.TariffId,
+            balance.CategoryName,
+            balance.TotalCharged,
+            balance.TotalPaidVerified,
+            balance.Balance
+        });
     }
 
     /// <summary>
@@ -94,10 +123,23 @@ public class ResidentsController : ControllerBase
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> GetDebtors()
     {
-        var items = await _db.ResidentBalances
+        var names = await _directory.GetAllNamesAsync();
+        var debtors = await _db.ResidentBalances
             .Where(b => b.Balance > 0)
             .OrderByDescending(b => b.Balance)
             .ToListAsync();
+
+        var items = debtors.Select(b => new
+        {
+            b.ResidentId,
+            b.IdUser,
+            FullName = b.IdUser != null ? names.GetValueOrDefault(b.IdUser) : null,
+            b.TariffId,
+            b.CategoryName,
+            b.TotalCharged,
+            b.TotalPaidVerified,
+            b.Balance
+        });
         return Ok(items);
     }
 

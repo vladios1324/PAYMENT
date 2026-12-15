@@ -34,75 +34,98 @@ public class AuthController : ControllerBase
     }
 
     /// <summary>
-    /// Метод для аутентификации пользователя
+    /// Метод для аутентификации сотрудников и студентов, проживающих в общежитии
     /// </summary>
-    /// <param name="dto">Логин и пароль пользователя</param>
+    /// <param name="dto">Почта (логин) и пароль пользователя</param>
     /// <returns>JWT токен или код ошибки</returns>
     [HttpPost("login")]
     [AllowAnonymous]
     public async Task<IActionResult> Login(LoginDto dto)
     {
-        string? externalUserId;
+        string? externalUserId = null;
         string? fullName = null;
         string? position = null;
+        string? detectedRoleCode = null;
 
         if (_config.GetValue<bool>("ExternalAuth:UseMockMode"))
         {
             externalUserId = dto.Login;
-            var names = await _directory.GetEmployeeNamesAsync();
+            var names = await _directory.GetAllNamesAsync();
             names.TryGetValue(externalUserId, out fullName);
         }
         else
         {
-            var client = _httpFactory.CreateClient("ExternalAuth");
-            var endpoint = _config["ExternalAuth:LoginEndpoint"] ?? "/api/integration/employee";
-            HttpResponseMessage response;
-            try
+            var empResult = await TryLoginEmployeeAsync(dto.Login, dto.Password);
+            if (empResult.Success)
             {
-                response = await client.PostAsJsonAsync(endpoint, new { login = dto.Login, password = dto.Password });
+                externalUserId = empResult.IdUser;
+                fullName = empResult.FullName;
+                position = empResult.Position;
+                detectedRoleCode = position?.Trim().ToLower() switch
+                {
+                    "администратор" => "admin",
+                    "бухгалтер" => "accountant",
+                    _ => null
+                };
+
+                if (detectedRoleCode is null)
+                    return StatusCode(StatusCodes.Status403Forbidden, $"Нет доступа для должности «{position}».");
             }
-            catch (HttpRequestException)
+            else
             {
-                return StatusCode(StatusCodes.Status503ServiceUnavailable, "Внешний сервис авторизации недоступен.");
+                var studResult = await TryLoginStudentAsync(dto.Login, dto.Password);
+                if (studResult.ForbiddenMessage != null)
+                    return StatusCode(StatusCodes.Status403Forbidden, studResult.ForbiddenMessage);
+
+                if (studResult.Success)
+                {
+                    externalUserId = studResult.IdUser;
+                    fullName = studResult.FullName;
+                    position = "Студент";
+                    detectedRoleCode = "student";
+                }
+                else if (empResult.ServiceUnavailable && studResult.ServiceUnavailable)
+                {
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable, "Внешние сервисы авторизации недоступны.");
+                }
+                else
+                {
+                    return Unauthorized("Неверный логин или пароль.");
+                }
             }
-
-            if (!response.IsSuccessStatusCode)
-                return Unauthorized("Неверный логин или пароль.");
-
-            using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
-            var rawId = ReadField(doc.RootElement, "employeeId", "employee_id", "userId", "id");
-            if (string.IsNullOrWhiteSpace(rawId))
-                return StatusCode(StatusCodes.Status502BadGateway, "Внешний API не вернул идентификатор.");
-
-            externalUserId = rawId.StartsWith("empl_", StringComparison.OrdinalIgnoreCase) ? rawId : $"empl_{rawId}";
-            fullName = ReadField(doc.RootElement, "fullName", "full_name");
-            position = ReadField(doc.RootElement, "position");
         }
 
         var user = await _db.Users.Include(u => u.Role).FirstOrDefaultAsync(u => u.IdUser == externalUserId);
 
         if (user is null)
         {
-            var roleCode = position?.Trim().ToLower() switch
-            {
-                "администратор" => "admin",
-                "бухгалтер" => "accountant",
-                _ => null
-            };
+            if (detectedRoleCode is null)
+                return Unauthorized("Пользователь не найден в системе.");
 
-            if (roleCode is null)
-                return StatusCode(StatusCodes.Status403Forbidden, $"Нет доступа для должности «{position}».");
-
-            var role = await _db.Roles.FirstOrDefaultAsync(r => r.Code.ToLower() == roleCode);
+            var role = await _db.Roles.FirstOrDefaultAsync(r => r.Code.ToLower() == detectedRoleCode);
             if (role is null)
-                return StatusCode(StatusCodes.Status500InternalServerError, $"Роль '{roleCode}' не найдена в БД.");
+                return StatusCode(StatusCodes.Status500InternalServerError, $"Роль '{detectedRoleCode}' не найдена в БД.");
+
+            uint? residentId = null;
+            if (detectedRoleCode == "student")
+            {
+                var defaultTariffId = _config.GetValue<uint>("StudentsApi:DefaultTariffId", 1);
+                var resident = new Resident
+                {
+                    TariffId = defaultTariffId,
+                    SyncedAt = DateTime.Now
+                };
+                _db.Residents.Add(resident);
+                await _db.SaveChangesAsync();
+                residentId = resident.Id;
+            }
 
             user = new User
             {
                 IdUser = externalUserId!,
                 RoleId = role.Id,
                 Role = role,
-                ResidentId = null,
+                ResidentId = residentId,
                 IsActive = true
             };
 
@@ -134,6 +157,63 @@ public class AuthController : ControllerBase
             FullName = User.FindFirstValue("full_name"),
             Position = User.FindFirstValue("position")
         });
+    }
+
+    private async Task<(bool Success, bool ServiceUnavailable, string? IdUser, string? FullName, string? Position)> TryLoginEmployeeAsync(string login, string password)
+    {
+        var client = _httpFactory.CreateClient("ExternalAuth");
+        var endpoint = _config["ExternalAuth:LoginEndpoint"] ?? "/api/integration/employee";
+        try
+        {
+            var response = await client.PostAsJsonAsync(endpoint, new { login, password });
+            if (!response.IsSuccessStatusCode)
+                return (false, false, null, null, null);
+
+            using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            var rawId = ReadField(doc.RootElement, "employeeId", "employee_id", "userId", "id");
+            if (string.IsNullOrWhiteSpace(rawId))
+                return (false, false, null, null, null);
+
+            var idUser = rawId.StartsWith("empl_", StringComparison.OrdinalIgnoreCase) ? rawId : $"empl_{rawId}";
+            var fullName = ReadField(doc.RootElement, "fullName", "full_name");
+            var position = ReadField(doc.RootElement, "position");
+            return (true, false, idUser, fullName, position);
+        }
+        catch (HttpRequestException)
+        {
+            return (false, true, null, null, null);
+        }
+    }
+
+    private async Task<(bool Success, bool ServiceUnavailable, string? ForbiddenMessage, string? IdUser, string? FullName)> TryLoginStudentAsync(string email, string password)
+    {
+        var client = _httpFactory.CreateClient("StudentsApi");
+        var endpoint = _config["StudentsApi:VerifyDormitoryEndpoint"] ?? "/api/Students/verify-dormitory";
+        try
+        {
+            var response = await client.PostAsJsonAsync(endpoint, new { email, password });
+            if (!response.IsSuccessStatusCode)
+                return (false, false, null, null, null);
+
+            using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            var rawId = ReadField(doc.RootElement, "id", "studentId");
+            if (string.IsNullOrWhiteSpace(rawId))
+                return (false, false, null, null, null);
+
+            var livesInDorm = doc.RootElement.TryGetProperty("livesInDormitory", out var prop) &&
+                              prop.ValueKind == JsonValueKind.True;
+
+            if (!livesInDorm)
+                return (false, false, "Студент не проживает в общежитии.", null, null);
+
+            var idUser = rawId.StartsWith("stud_", StringComparison.OrdinalIgnoreCase) ? rawId : $"stud_{rawId}";
+            var fullName = ReadField(doc.RootElement, "fullName", "full_name");
+            return (true, false, null, idUser, fullName);
+        }
+        catch (HttpRequestException)
+        {
+            return (false, true, null, null, null);
+        }
     }
 
     private static string? ReadField(JsonElement element, params string[] names)
