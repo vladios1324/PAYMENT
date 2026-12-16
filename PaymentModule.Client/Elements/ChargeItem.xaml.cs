@@ -58,6 +58,7 @@ public partial class ChargeItem : UserControl
             if (dialog.ShowDialog() == true)
             {
                 await File.WriteAllBytesAsync(dialog.FileName, pdfBytes);
+                App.Log($"Сохранена PDF-квитанция по начислению #{_charge.Id}: {Path.GetFileName(dialog.FileName)}");
                 Process.Start(new ProcessStartInfo(dialog.FileName) { UseShellExecute = true });
             }
         }
@@ -74,6 +75,7 @@ public partial class ChargeItem : UserControl
             await MainWindow.Instance.RunWithLoadingAsync(async () =>
             {
                 await ChargeContext.DeleteAsync(_charge.Id);
+                App.Log($"Удалено начисление #{_charge.Id}");
                 await _onChanged();
             }, "Удаление начисления...");
         }

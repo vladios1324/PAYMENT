@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
@@ -69,13 +70,19 @@ public class AuthController : ControllerBase
                 };
 
                 if (detectedRoleCode is null)
+                {
+                    Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] Отказ во входе ({dto.Login}): нет доступа для должности «{position}»");
                     return StatusCode(StatusCodes.Status403Forbidden, $"Нет доступа для должности «{position}».");
+                }
             }
             else
             {
                 var studResult = await TryLoginStudentAsync(dto.Login, dto.Password);
                 if (studResult.ForbiddenMessage != null)
+                {
+                    Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] Отказ во входе ({dto.Login}): {studResult.ForbiddenMessage}");
                     return StatusCode(StatusCodes.Status403Forbidden, studResult.ForbiddenMessage);
+                }
 
                 if (studResult.Success)
                 {
@@ -86,10 +93,12 @@ public class AuthController : ControllerBase
                 }
                 else if (empResult.ServiceUnavailable && studResult.ServiceUnavailable)
                 {
+                    Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] Ошибка входа ({dto.Login}): внешние сервисы недоступны");
                     return StatusCode(StatusCodes.Status503ServiceUnavailable, "Внешние сервисы авторизации недоступны.");
                 }
                 else
                 {
+                    Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] Неудачный вход ({dto.Login}): неверный логин или пароль");
                     return Unauthorized("Неверный логин или пароль.");
                 }
             }
@@ -131,13 +140,16 @@ public class AuthController : ControllerBase
 
             _db.Users.Add(user);
             await _db.SaveChangesAsync();
+            Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] Автосоздание пользователя: {user.IdUser} (роль: {role.Code}, жилец: {residentId?.ToString() ?? "нет"})");
         }
         else if (user.IsActive != true)
         {
+            Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] Отказ во входе ({user.IdUser}): пользователь отключен");
             return StatusCode(StatusCodes.Status403Forbidden, "Пользователь отключен.");
         }
 
         var (token, expiresAt) = _jwt.Generate(user, fullName, position);
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] Успешный вход: {user.IdUser} ({fullName ?? "без ФИО"}, {user.Role.Code})");
         return Ok(new AuthResponseDto(token, expiresAt, user.IdUser, user.Role.Code, user.ResidentId, fullName, position));
     }
 

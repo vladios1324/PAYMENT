@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -46,6 +48,7 @@ public class UsersController : ControllerBase
             u.IsActive,
             u.CreatedAt
         });
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр списка пользователей (всего: {users.Count})");
         return Ok(items);
     }
 
@@ -65,6 +68,7 @@ public class UsersController : ControllerBase
             return NotFound("Пользователь не найден.");
 
         var names = await _directory.GetAllNamesAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр пользователя {idUser}");
         return Ok(new
         {
             user.IdUser,
@@ -99,6 +103,7 @@ public class UsersController : ControllerBase
 
         _db.Users.Add(entity);
         await _db.SaveChangesAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Создан пользователь {entity.IdUser} (роль #{entity.RoleId})");
         return CreatedAtAction(nameof(GetById), new { idUser = entity.IdUser }, entity);
     }
 
@@ -119,6 +124,7 @@ public class UsersController : ControllerBase
         entity.ResidentId = dto.ResidentId;
         entity.IsActive = dto.IsActive;
         await _db.SaveChangesAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Обновлен пользователь {idUser} (роль #{dto.RoleId}, активен: {dto.IsActive})");
         return NoContent();
     }
 
@@ -136,6 +142,7 @@ public class UsersController : ControllerBase
 
         _db.Users.Remove(entity);
         await _db.SaveChangesAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Удален пользователь {idUser}");
         return NoContent();
     }
 
@@ -194,6 +201,9 @@ public class UsersController : ControllerBase
 
         await _directory.GetAllNamesAsync(forceRefresh: true);
 
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Синхронизация пользователей: получено {allExternal.Count}, добавлено {addedIds.Count}, пропущено {allExternal.Count - addedIds.Count}");
         return Ok(new UsersSyncResultDto(allExternal.Count, addedIds.Count, allExternal.Count - addedIds.Count, addedIds));
     }
+
+    private string CurrentUser() => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "Гость";
 }

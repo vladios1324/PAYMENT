@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -37,6 +38,7 @@ public class PaymentsController : ControllerBase
     {
         var names = await _directory.GetAllNamesAsync();
         var payments = await _db.Payments.OrderByDescending(p => p.CreatedAt).ToListAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр всех платежей (всего: {payments.Count})");
         return Ok(MapPayments(payments, names));
     }
 
@@ -52,6 +54,7 @@ public class PaymentsController : ControllerBase
             .Where(p => p.ResidentId == residentId)
             .OrderByDescending(p => p.CreatedAt)
             .ToListAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр платежей жильца #{residentId} (всего: {payments.Count})");
         return Ok(MapPayments(payments, names));
     }
 
@@ -64,6 +67,7 @@ public class PaymentsController : ControllerBase
             .Where(p => !p.IsVerified)
             .OrderBy(p => p.CreatedAt)
             .ToListAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр неподтвержденных платежей (всего: {payments.Count})");
         return Ok(MapPayments(payments, names));
     }
 
@@ -122,6 +126,7 @@ public class PaymentsController : ControllerBase
         {
             if (System.IO.File.Exists(fullPath))
                 System.IO.File.Delete(fullPath);
+            Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Ошибка распознавания чека через GigaChat (жилец #{targetResidentId}): {ex.Message}");
             return StatusCode(502, $"Не удалось распознать чек через GigaChat: {ex.Message}");
         }
 
@@ -146,6 +151,7 @@ public class PaymentsController : ControllerBase
 
         _db.Payments.Add(entity);
         await _db.SaveChangesAsync(ct);
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Загружен и распознан чек (GigaChat): платеж #{entity.Id}, жилец #{entity.ResidentId}, сумма {entity.Amount:F2} руб., файл {safeFileName}");
 
         return CreatedAtAction(nameof(GetByResident), new { residentId = entity.ResidentId }, new
         {
@@ -189,6 +195,7 @@ public class PaymentsController : ControllerBase
             await file.CopyToAsync(stream);
         }
 
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Загружен файл чека: {safeFileName}");
         return Ok(new ReceiptUploadResultDto($"/api/payments/receipts/{safeFileName}", safeFileName));
     }
 
@@ -214,6 +221,7 @@ public class PaymentsController : ControllerBase
             _ => "application/octet-stream"
         };
 
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр файла чека: {safeName}");
         return PhysicalFile(fullPath, contentType, safeName, enableRangeProcessing: true);
     }
 
@@ -238,6 +246,7 @@ public class PaymentsController : ControllerBase
 
         _db.Payments.Add(entity);
         await _db.SaveChangesAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Создан платеж #{entity.Id} для жильца #{entity.ResidentId} на сумму {entity.Amount:F2} руб.");
         return CreatedAtAction(nameof(GetByResident), new { residentId = entity.ResidentId }, entity);
     }
 
@@ -253,6 +262,7 @@ public class PaymentsController : ControllerBase
         entity.VerifiedByUserId = dto.VerifiedByUserId;
         await _db.SaveChangesAsync();
 
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Изменен статус платежа #{entity.Id}: {(entity.IsVerified ? "Подтвержден" : "Отклонен")}");
         return Ok(new { entity.Id, entity.IsVerified, entity.VerifiedByUserId });
     }
 
@@ -266,6 +276,7 @@ public class PaymentsController : ControllerBase
 
         _db.Payments.Remove(entity);
         await _db.SaveChangesAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Удален платеж #{id} (жилец #{entity.ResidentId}, сумма {entity.Amount:F2} руб.)");
         return NoContent();
     }
 
@@ -290,6 +301,8 @@ public class PaymentsController : ControllerBase
 
     private static string GetReceiptsDirectory() =>
         Path.Combine(AppContext.BaseDirectory, "uploads", "receipts");
+
+    private string CurrentUser() => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "Гость";
 
     private bool IsForbiddenForStudent(uint targetResidentId)
     {

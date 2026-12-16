@@ -54,6 +54,7 @@ public partial class TariffItem : UserControl
         try
         {
             await TariffContext.DeleteAsync(_tariff.Id);
+            App.Log($"Удален тариф #{_tariff.Id} «{_tariff.CategoryName}»");
             await _onChanged();
         }
         catch (Exception ex)

@@ -47,10 +47,12 @@ public partial class AddChargePage : Page
         try
         {
             await ChargeContext.CreateAsync(residentId, tariffId, StartBox.Text.Trim(), EndBox.Text.Trim(), DueBox.Text.Trim());
+            App.Log($"Создано начисление для жильца #{residentId} (тариф #{tariffId}, период {StartBox.Text.Trim()} - {EndBox.Text.Trim()})");
             MainWindow.Instance.OpenPage(new MainPage("Charges"));
         }
         catch (Exception ex)
         {
+            App.Log($"Ошибка создания начисления: {ex.Message}");
             MessageBox.Show(ex.Message, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }

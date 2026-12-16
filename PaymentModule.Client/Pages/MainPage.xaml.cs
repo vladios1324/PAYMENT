@@ -55,6 +55,7 @@ public partial class MainPage : Page
         if (sender is Button btn && btn.Tag is string tag)
         {
             _section = tag;
+            App.Log($"Переход на вкладку «{tag}»");
             SearchBox.Text = string.Empty;
             _suppressFilterReload = true;
             UnverifiedOnlyCheck.IsChecked = false;
@@ -65,6 +66,7 @@ public partial class MainPage : Page
 
     private async void RefreshBtn_Click(object sender, RoutedEventArgs e)
     {
+        App.Log($"Обновление вкладки «{_section}»");
         await LoadSectionAsync();
     }
 
@@ -72,6 +74,7 @@ public partial class MainPage : Page
     {
         if (_suppressFilterReload || _section != "Payments")
             return;
+        App.Log($"Фильтр «Только неподтвержденные»: {(UnverifiedOnlyCheck.IsChecked == true ? "вкл" : "выкл")}");
         await LoadSectionAsync();
     }
 
@@ -87,6 +90,7 @@ public partial class MainPage : Page
 
     private void BulkChargeBtn_Click(object sender, RoutedEventArgs e)
     {
+        App.Log("Открыта форма массового начисления");
         MainWindow.Instance.OpenPage(new BulkChargePage());
     }
 
@@ -124,10 +128,12 @@ public partial class MainPage : Page
                 await File.WriteAllBytesAsync(dialog.FileName, bytes);
             });
 
+            App.Log($"Экспорт отчета ({(isDebtors ? "должники" : "сводка")}, {format}): {Path.GetFileName(dialog.FileName)}");
             Process.Start(new ProcessStartInfo(dialog.FileName) { UseShellExecute = true });
         }
         catch (Exception ex)
         {
+            App.Log($"Ошибка экспорта отчета: {ex.Message}");
             MessageBox.Show(ex.Message, "Ошибка экспорта", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
@@ -237,10 +243,12 @@ public partial class MainPage : Page
                 }
             });
 
+            App.Log($"Массовое удаление в разделе «{_section}»: {count} шт.");
             await LoadSectionAsync();
         }
         catch (Exception ex)
         {
+            App.Log($"Ошибка массового удаления в «{_section}»: {ex.Message}");
             MessageBox.Show(ex.Message, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
@@ -265,10 +273,12 @@ public partial class MainPage : Page
                     await PaymentContext.VerifyAsync(item.PaymentId, true);
             });
 
+            App.Log($"Массовое подтверждение платежей: {items.Count} шт.");
             await LoadSectionAsync();
         }
         catch (Exception ex)
         {
+            App.Log($"Ошибка массового подтверждения платежей: {ex.Message}");
             MessageBox.Show(ex.Message, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
@@ -300,10 +310,12 @@ public partial class MainPage : Page
                     await UserContext.UpdateAsync(u.IdUser, u.RoleId, u.ResidentId, isActive);
             });
 
+            App.Log($"Массовое изменение статуса пользователей ({actionName}): {selected.Count} шт.");
             await LoadSectionAsync();
         }
         catch (Exception ex)
         {
+            App.Log($"Ошибка массового изменения статуса пользователей: {ex.Message}");
             MessageBox.Show(ex.Message, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
@@ -313,12 +325,15 @@ public partial class MainPage : Page
         switch (_section)
         {
             case "Charges":
+                App.Log("Открыта форма добавления начисления");
                 MainWindow.Instance.OpenPage(new AddChargePage());
                 break;
             case "Payments":
+                App.Log("Открыта форма загрузки чека");
                 MainWindow.Instance.OpenPage(new AddPaymentPage());
                 break;
             case "Tariffs":
+                App.Log("Открыта форма добавления тарифа");
                 MainWindow.Instance.OpenPage(new AddTariffPage());
                 break;
             case "Residents":
@@ -332,6 +347,7 @@ public partial class MainPage : Page
 
                     if (result != null)
                     {
+                        App.Log($"Синхронизация жильцов: получено {result.TotalReceived}, добавлено {result.Added}, отключено {result.Deactivated}, восстановлено {result.Reactivated}");
                         MessageBox.Show(
                             $"Из внешнего API получено: {result.TotalReceived}\n" +
                             $"Добавлено новых: {result.Added}\n" +
@@ -357,6 +373,7 @@ public partial class MainPage : Page
 
                     if (result != null)
                     {
+                        App.Log($"Синхронизация пользователей: получено {result.TotalReceived}, добавлено {result.Added}, пропущено {result.Skipped}");
                         MessageBox.Show($"Получено: {result.TotalReceived}, добавлено: {result.Added}, пропущено: {result.Skipped}", "Синхронизация");
                     }
                     await LoadSectionAsync();
@@ -371,6 +388,7 @@ public partial class MainPage : Page
 
     private void LogoutBtn_Click(object sender, RoutedEventArgs e)
     {
+        App.Log("Выход из системы");
         AuthContext.Logout();
         MainWindow.Instance.OpenPage(new LoginPage());
     }

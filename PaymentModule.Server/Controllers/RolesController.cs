@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -24,6 +26,7 @@ public class RolesController : ControllerBase
         var items = await _db.Roles
             .Select(r => new { r.Id, r.Code, r.Name, r.Description })
             .ToListAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "Гость"}] Просмотр списка ролей (всего: {items.Count})");
         return Ok(items);
     }
 
@@ -39,6 +42,7 @@ public class RolesController : ControllerBase
             .Where(r => r.Id == id)
             .Select(r => new { r.Id, r.Code, r.Name, r.Description })
             .FirstOrDefaultAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "Гость"}] Просмотр роли #{id}");
         return item is null ? NotFound("Роль не найдена.") : Ok(item);
     }
 }

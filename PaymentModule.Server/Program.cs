@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -8,6 +10,16 @@ using PaymentModule.Server.Classes;
 using QuestPDF.Infrastructure;
 
 QuestPDF.Settings.License = LicenseType.Community;
+
+Stream logFile = File.Open(
+    Path.Combine(AppContext.BaseDirectory, "debug.txt"),
+    FileMode.Append,
+    FileAccess.Write,
+    FileShare.Read);
+TextWriterTraceListener logListener = new TextWriterTraceListener(new StreamWriter(logFile, Encoding.UTF8));
+Trace.Listeners.Add(logListener);
+Trace.AutoFlush = true;
+Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] Сервер запущен");
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -113,5 +125,36 @@ app.UseSwaggerUI(c =>
 
 app.UseAuthentication();
 app.UseAuthorization();
+
+app.Use(async (context, next) =>
+{
+    if (!context.Request.Path.StartsWithSegments("/api"))
+    {
+        await next();
+        return;
+    }
+
+    var sw = Stopwatch.StartNew();
+    try
+    {
+        await next();
+    }
+    catch (Exception ex)
+    {
+        sw.Stop();
+        string errUser = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "Гость";
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{errUser}] ОШИБКА {context.Request.Method} {context.Request.Path}{context.Request.QueryString} -> {ex.Message} ({sw.ElapsedMilliseconds} мс)");
+        throw;
+    }
+
+    sw.Stop();
+    string idUser = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "Гость";
+    string? fullName = context.User.FindFirstValue("full_name");
+    string? role = context.User.FindFirstValue(ClaimTypes.Role);
+    string userLabel = string.IsNullOrWhiteSpace(fullName) ? idUser : $"{idUser} ({fullName}, {role})";
+
+    Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{userLabel}] {context.Request.Method} {context.Request.Path}{context.Request.QueryString} -> {context.Response.StatusCode} ({sw.ElapsedMilliseconds} мс)");
+});
+
 app.MapControllers();
 app.Run();

@@ -42,6 +42,7 @@ public partial class UserItem : UserControl
         try
         {
             await UserContext.UpdateAsync(_user.IdUser, _user.RoleId, _user.ResidentId, !_user.IsActive);
+            App.Log($"{(!_user.IsActive ? "Активирован" : "Отключен")} пользователь {_user.IdUser}");
             await _onChanged();
         }
         catch (Exception ex)

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -48,6 +49,7 @@ public class ChargesController : ControllerBase
                 c.CreatedAt
             })
             .ToListAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр всех начислений (всего: {items.Count})");
         return Ok(items);
     }
 
@@ -77,6 +79,7 @@ public class ChargesController : ControllerBase
                 c.CreatedAt
             })
             .ToListAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр начислений жильца #{residentId} (всего: {items.Count})");
         return Ok(items);
     }
 
@@ -131,6 +134,7 @@ public class ChargesController : ControllerBase
 
         _db.Charges.Add(entity);
         await _db.SaveChangesAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Создано начисление #{entity.Id} для жильца #{entity.ResidentId} за {entity.PeriodStart:dd.MM.yyyy}-{entity.PeriodEnd:dd.MM.yyyy} на сумму {entity.RentAmount + entity.UtilitiesAmount:F2} руб.");
 
         return CreatedAtAction(nameof(GetByResident), new { residentId = entity.ResidentId }, new
         {
@@ -225,6 +229,7 @@ public class ChargesController : ControllerBase
         if (created > 0)
             await _db.SaveChangesAsync();
 
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Массовое начисление за {dto.Month:D2}.{dto.Year}: создано {created}, пропущено {skipped}, итого {totalAmount:F2} руб.");
         return Ok(new BulkChargeResultDto(created, skipped, totalAmount, periodStart, periodEnd));
     }
 
@@ -257,6 +262,7 @@ public class ChargesController : ControllerBase
         var pdfBytes = _pdfService.GenerateReceiptPdf(charge, fullName, ext?.GroupName, tariffName);
 
         var fileName = $"kvitanciya_{charge.Id}_{charge.PeriodStart:yyyy_MM}.pdf";
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Скачивание PDF-квитанции по начислению #{charge.Id} (жилец #{charge.ResidentId})");
         return File(pdfBytes, "application/pdf", fileName);
     }
 
@@ -270,8 +276,11 @@ public class ChargesController : ControllerBase
 
         _db.Charges.Remove(entity);
         await _db.SaveChangesAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Удалено начисление #{id} (жилец #{entity.ResidentId})");
         return NoContent();
     }
+
+    private string CurrentUser() => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "Гость";
 
     private bool IsForbiddenForStudent(uint targetResidentId)
     {

@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -38,6 +40,7 @@ public class TariffsController : ControllerBase
                 t.Note
             })
             .ToListAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр списка тарифов (всего: {items.Count})");
         return Ok(items);
     }
 
@@ -53,6 +56,7 @@ public class TariffsController : ControllerBase
         if (t is null)
             return NotFound("Тариф не найден.");
 
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр тарифа #{id}");
         return Ok(new
         {
             t.Id,
@@ -92,6 +96,7 @@ public class TariffsController : ControllerBase
 
         _db.Tariffs.Add(entity);
         await _db.SaveChangesAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Создан тариф #{entity.Id} «{entity.CategoryName}» ({entity.RentAmount + entity.UtilitiesAmount:F2} руб.)");
         return CreatedAtAction(nameof(GetById), new { id = entity.Id }, entity);
     }
 
@@ -119,6 +124,7 @@ public class TariffsController : ControllerBase
         entity.Note = dto.Note;
 
         await _db.SaveChangesAsync();
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Обновлен тариф #{id} «{entity.CategoryName}» ({entity.RentAmount + entity.UtilitiesAmount:F2} руб.)");
         return NoContent();
     }
 
@@ -139,11 +145,15 @@ public class TariffsController : ControllerBase
         try
         {
             await _db.SaveChangesAsync();
+            Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Удален тариф #{id} «{entity.CategoryName}»");
             return NoContent();
         }
         catch (DbUpdateException)
         {
+            Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Ошибка удаления тарифа #{id}: используется");
             return Conflict("Тариф используется и не может быть удален.");
         }
     }
+
+    private string CurrentUser() => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "Гость";
 }

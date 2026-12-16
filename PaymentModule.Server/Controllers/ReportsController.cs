@@ -1,4 +1,6 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using System.Diagnostics;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using PaymentModule.Server.Classes;
@@ -52,6 +54,7 @@ public class ReportsController : ControllerBase
             .Include(r => r.User)
             .CountAsync(r => r.User == null || r.User.IsActive == true);
 
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр сводки дашборда (долг: {totalDebt:F2} руб., должников: {debtors.Count}, неподтвержденных чеков: {unverifiedCount})");
         return Ok(new DashboardSummaryDto(
             monthCharged,
             monthPaid,
@@ -91,6 +94,7 @@ public class ReportsController : ControllerBase
         }).ToList();
 
         var stamp = DateTime.Now.ToString("yyyy-MM-dd");
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Экспорт отчета по должникам (формат: {format}, строк: {rows.Count})");
         if (string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase))
         {
             var csv = _excelService.BuildDebtorsCsv(rows);
@@ -173,6 +177,7 @@ public class ReportsController : ControllerBase
         .ThenBy(x => x.FullName)
         .ToList();
 
+        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Экспорт сводки за {m:D2}.{y} (формат: {format}, строк: {rows.Count})");
         if (string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase))
         {
             var csv = _excelService.BuildMonthlySummaryCsv(y, m, rows);
@@ -185,4 +190,6 @@ public class ReportsController : ControllerBase
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             $"svodka_{y}_{m:D2}.xlsx");
     }
+
+    private string CurrentUser() => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "Гость";
 }

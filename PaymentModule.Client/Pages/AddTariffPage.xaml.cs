@@ -36,10 +36,12 @@ public partial class AddTariffPage : Page
         try
         {
             await TariffContext.CreateAsync(residentType, category, billingUnit, rent, utilities, NoteBox.Text.Trim());
+            App.Log($"Создан тариф «{category}» ({residentType}, {billingUnit}, {rent + utilities:F2} руб.)");
             MainWindow.Instance.OpenPage(new MainPage("Tariffs"));
         }
         catch (Exception ex)
         {
+            App.Log($"Ошибка создания тарифа: {ex.Message}");
             MessageBox.Show(ex.Message, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }

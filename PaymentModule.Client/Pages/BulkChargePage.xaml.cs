@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using PaymentModule.Client.Contexts;
 
@@ -63,6 +63,7 @@ public partial class BulkChargePage : Page
                 () => ChargeContext.BulkCreateAsync(year, month, dueDate.ToString("yyyy-MM-dd")),
                 "Выполняется массовое начисление...");
 
+            App.Log($"Выполнено массовое начисление за {month:D2}.{year}: создано {result.Created}, пропущено {result.Skipped}, сумма {result.TotalAmount:F2} руб.");
             MessageBox.Show(
                 $"Период: {result.PeriodStart} — {result.PeriodEnd}\n" +
                 $"Создано начислений: {result.Created}\n" +
@@ -76,6 +77,7 @@ public partial class BulkChargePage : Page
         }
         catch (Exception ex)
         {
+            App.Log($"Ошибка массового начисления: {ex.Message}");
             MessageBox.Show(ex.Message, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }

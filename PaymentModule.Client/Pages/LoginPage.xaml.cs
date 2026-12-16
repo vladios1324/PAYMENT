@@ -23,10 +23,12 @@ public partial class LoginPage : Page
                 await AuthContext.LoginAsync(LoginBox.Text.Trim(), PasswordBox.Password);
             }, "Выполняется вход...");
 
+            App.Log($"Успешный вход (сервер: {ApiUrlBox.Text.Trim()})");
             MainWindow.Instance.OpenPage(new MainPage());
         }
         catch (Exception ex)
         {
+            App.Log($"Ошибка входа для «{LoginBox.Text.Trim()}»: {ex.Message}");
             ErrorText.Text = ex.Message;
             ErrorText.Visibility = Visibility.Visible;
         }

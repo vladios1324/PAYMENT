@@ -53,6 +53,7 @@ public partial class AddPaymentPage : Page
         {
             _selectedFilePath = dialog.FileName;
             SelectedFileText.Text = Path.GetFileName(_selectedFilePath);
+            App.Log($"Выбран файл чека: {Path.GetFileName(_selectedFilePath)}");
             ClearFileBtn.Visibility = Visibility.Visible;
         }
     }
@@ -91,6 +92,7 @@ public partial class AddPaymentPage : Page
                 () => PaymentContext.SubmitReceiptAsync(residentId, _selectedFilePath),
                 "GigaChat распознаёт чек...");
 
+            App.Log($"Чек распознан (GigaChat) и отправлен: сумма {payment.Amount:F2} руб., номер {payment.ReceiptNumber ?? "не указан"}");
             MessageBox.Show(
                 $"Чек успешно распознан и отправлен на проверку бухгалтеру!\n\n" +
                 $"Сумма: {payment.Amount:N2} ₽\n" +
@@ -105,6 +107,7 @@ public partial class AddPaymentPage : Page
         }
         catch (Exception ex)
         {
+            App.Log($"Ошибка распознавания чека: {ex.Message}");
             MessageBox.Show(ex.Message, "Ошибка распознавания чека", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }

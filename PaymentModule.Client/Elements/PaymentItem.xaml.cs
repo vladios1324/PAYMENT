@@ -89,6 +89,7 @@ public partial class PaymentItem : UserControl
             var tempFile = Path.Combine(tempDir, fileName);
             await File.WriteAllBytesAsync(tempFile, bytes);
 
+            App.Log($"Открыт файл чека платежа #{_payment.Id}: {fileName}");
             Process.Start(new ProcessStartInfo(tempFile) { UseShellExecute = true });
         }
         catch (Exception ex)
@@ -104,6 +105,7 @@ public partial class PaymentItem : UserControl
             await MainWindow.Instance.RunWithLoadingAsync(async () =>
             {
                 await PaymentContext.VerifyAsync(_payment.Id, true);
+                App.Log($"Подтвержден платеж #{_payment.Id} ({_payment.Amount:F2} руб.)");
                 await _onChanged();
             }, "Подтверждение платежа...");
         }
@@ -120,6 +122,7 @@ public partial class PaymentItem : UserControl
             await MainWindow.Instance.RunWithLoadingAsync(async () =>
             {
                 await PaymentContext.DeleteAsync(_payment.Id);
+                App.Log($"Удален платеж #{_payment.Id} ({_payment.Amount:F2} руб.)");
                 await _onChanged();
             }, "Удаление платежа...");
         }
