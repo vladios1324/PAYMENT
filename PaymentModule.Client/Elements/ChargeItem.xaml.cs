@@ -1,5 +1,8 @@
+using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using Microsoft.Win32;
 using PaymentModule.Client.Contexts;
 using PaymentModule.Client.Models;
 
@@ -35,17 +38,44 @@ public partial class ChargeItem : UserControl
         DeleteBtn.Visibility = canDelete ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void SelectCheck_Click(object sender, RoutedEventArgs e)
+    private void SelectCheck_Click(object sender, RoutedEventArgs e) => _onSelectionChanged();
+
+    private async void ReceiptPdfBtn_Click(object sender, RoutedEventArgs e)
     {
-        _onSelectionChanged();
+        try
+        {
+            var pdfBytes = await MainWindow.Instance.RunWithLoadingAsync(
+                () => ChargeContext.DownloadReceiptPdfAsync(_charge.Id),
+                "Формирование PDF-квитанции...");
+
+            var dialog = new SaveFileDialog
+            {
+                Title = "Сохранить квитанцию PDF",
+                Filter = "PDF документ (*.pdf)|*.pdf",
+                FileName = $"Квитанция_{_charge.Id}_{_charge.PeriodStart}.pdf"
+            };
+
+            if (dialog.ShowDialog() == true)
+            {
+                await File.WriteAllBytesAsync(dialog.FileName, pdfBytes);
+                Process.Start(new ProcessStartInfo(dialog.FileName) { UseShellExecute = true });
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Ошибка формирования квитанции", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private async void DeleteBtn_Click(object sender, RoutedEventArgs e)
     {
         try
         {
-            await ChargeContext.DeleteAsync(_charge.Id);
-            await _onChanged();
+            await MainWindow.Instance.RunWithLoadingAsync(async () =>
+            {
+                await ChargeContext.DeleteAsync(_charge.Id);
+                await _onChanged();
+            }, "Удаление начисления...");
         }
         catch (Exception ex)
         {

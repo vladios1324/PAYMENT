@@ -1,4 +1,6 @@
+using System.IO;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using PaymentModule.Client.Models;
 
@@ -30,20 +32,37 @@ public static class PaymentContext
         return await response.Content.ReadFromJsonAsync<List<PaymentModel>>(ApiContext.JsonOptions) ?? new();
     }
 
-    public static async Task CreateAsync(uint residentId, ulong? chargeId, decimal amount, string recipient, string purpose, string receiptNumber, string receiptUrl)
+    public static async Task<PaymentModel> SubmitReceiptAsync(uint? residentId, string localFilePath)
     {
-        var response = await ApiContext.Client.PostAsJsonAsync("api/payments", new
-        {
-            residentId,
-            chargeId,
-            amount,
-            serviceRecipient = recipient,
-            paymentPurpose = purpose,
-            receiptNumber,
-            receiptUrl
-        });
+        using var form = new MultipartFormDataContent();
+        if (residentId.HasValue)
+            form.Add(new StringContent(residentId.Value.ToString()), "residentId");
+
+        await using var fs = File.OpenRead(localFilePath);
+        using var streamContent = new StreamContent(fs);
+        streamContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        form.Add(streamContent, "file", Path.GetFileName(localFilePath));
+
+        var response = await ApiContext.Client.PostAsync("api/payments/submit-receipt", form);
         if (!response.IsSuccessStatusCode)
             throw new Exception(await ApiContext.ReadErrorAsync(response));
+
+        return (await response.Content.ReadFromJsonAsync<PaymentModel>(ApiContext.JsonOptions))!;
+    }
+
+    public static async Task<(byte[] Bytes, string FileName)> DownloadReceiptFileAsync(string receiptUrl)
+    {
+        var relative = receiptUrl.TrimStart('/');
+        var response = await ApiContext.Client.GetAsync(relative);
+        if (!response.IsSuccessStatusCode)
+            throw new Exception(await ApiContext.ReadErrorAsync(response));
+
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        var fileName = Path.GetFileName(relative);
+        if (string.IsNullOrWhiteSpace(fileName))
+            fileName = "receipt.pdf";
+
+        return (bytes, fileName);
     }
 
     public static async Task VerifyAsync(ulong paymentId, bool isVerified)

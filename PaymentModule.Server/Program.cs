@@ -5,6 +5,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using PaymentModule.Server.Classes;
+using QuestPDF.Infrastructure;
+
+QuestPDF.Settings.License = LicenseType.Community;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -17,6 +20,9 @@ builder.Services.AddDbContext<DatabaseManager>(options =>
 
 builder.Services.AddSingleton<JwtToken>();
 builder.Services.AddSingleton<ExternalDirectoryService>();
+builder.Services.AddSingleton<GigaChatService>();
+builder.Services.AddSingleton<ReceiptPdfService>();
+builder.Services.AddSingleton<ExcelReportService>();
 
 builder.Services.AddHttpClient("ExternalAuth", client =>
 {
@@ -30,6 +36,14 @@ builder.Services.AddHttpClient("StudentsApi", client =>
     var baseUrl = builder.Configuration["StudentsApi:BaseUrl"];
     if (!string.IsNullOrWhiteSpace(baseUrl))
         client.BaseAddress = new Uri(baseUrl);
+});
+
+builder.Services.AddHttpClient("GigaChat", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(60);
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+{
+    ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
 });
 
 builder.Services.AddControllers()
@@ -64,7 +78,8 @@ builder.Services.AddSwaggerGen(c =>
     });
 
     string xmlPath = Path.Combine(AppContext.BaseDirectory, "PaymentModule.Server.xml");
-    c.IncludeXmlComments(xmlPath);
+    if (File.Exists(xmlPath))
+        c.IncludeXmlComments(xmlPath);
 
     c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {

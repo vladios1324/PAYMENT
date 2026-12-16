@@ -13,7 +13,7 @@
                 <TextBlock x:Name="TariffText" FontSize="12.5" Foreground="{StaticResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
                 <TextBlock x:Name="ExtraText" FontSize="12.5" Foreground="{StaticResource TextSecondary}" Margin="0,2,0,0"/>
             </StackPanel>
-            <TextBlock x:Name="AmountText" Grid.Column="1" FontSize="15" FontWeight="Bold" VerticalAlignment="Center" Foreground="{StaticResource PrimaryBrush}"/>
+            <TextBlock Grid.Column="1" x:Name="AmountText" FontSize="15" FontWeight="Bold" VerticalAlignment="Center" Foreground="{StaticResource PrimaryBrush}"/>
         </Grid>
     </Border>
 </UserControl>

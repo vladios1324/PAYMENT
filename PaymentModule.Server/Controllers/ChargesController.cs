@@ -13,13 +13,19 @@ namespace PaymentModule.Server.Controllers;
 public class ChargesController : ControllerBase
 {
     private readonly DatabaseManager _db;
+    private readonly ExternalDirectoryService _directory;
+    private readonly ReceiptPdfService _pdfService;
 
-    public ChargesController(DatabaseManager db) => _db = db;
+    public ChargesController(
+        DatabaseManager db,
+        ExternalDirectoryService directory,
+        ReceiptPdfService pdfService)
+    {
+        _db = db;
+        _directory = directory;
+        _pdfService = pdfService;
+    }
 
-    /// <summary>
-    /// Метод для получения списка всех начислений
-    /// </summary>
-    /// <returns>Список начислений</returns>
     [HttpGet]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> GetAll()
@@ -45,11 +51,6 @@ public class ChargesController : ControllerBase
         return Ok(items);
     }
 
-    /// <summary>
-    /// Метод для получения начислений конкретного жильца
-    /// </summary>
-    /// <param name="residentId">Идентификатор жильца</param>
-    /// <returns>Список начислений жильца или код ошибки</returns>
     [HttpGet("resident/{residentId:int}")]
     [Authorize(Roles = "admin,accountant,student")]
     public async Task<IActionResult> GetByResident(uint residentId)
@@ -79,11 +80,6 @@ public class ChargesController : ControllerBase
         return Ok(items);
     }
 
-    /// <summary>
-    /// Метод для создания нового начисления
-    /// </summary>
-    /// <param name="dto">Данные для расчета и создания начисления</param>
-    /// <returns>Созданное начисление или код ошибки</returns>
     [HttpPost]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> Create(ChargeDto dto)
@@ -151,11 +147,119 @@ public class ChargesController : ControllerBase
         });
     }
 
-    /// <summary>
-    /// Метод для удаления начисления
-    /// </summary>
-    /// <param name="id">Идентификатор начисления</param>
-    /// <returns>Статус выполнения операции</returns>
+    [HttpPost("bulk")]
+    [Authorize(Roles = "admin,accountant")]
+    public async Task<IActionResult> CreateBulk(BulkChargeDto dto)
+    {
+        if (dto.Year < 2000 || dto.Year > 2100 || dto.Month < 1 || dto.Month > 12)
+            return BadRequest("Укажите корректные год и месяц.");
+
+        var daysInMonth = DateTime.DaysInMonth(dto.Year, dto.Month);
+        var periodStart = new DateOnly(dto.Year, dto.Month, 1);
+        var periodEnd = new DateOnly(dto.Year, dto.Month, daysInMonth);
+
+        var activeResidents = await _db.Residents
+            .Include(r => r.Tariff)
+            .Include(r => r.User)
+            .Where(r => r.User == null || r.User.IsActive == true)
+            .ToListAsync();
+
+        var alreadyChargedResidentIds = (await _db.Charges
+            .Where(c => c.PeriodStart <= periodEnd && c.PeriodEnd >= periodStart)
+            .Select(c => c.ResidentId)
+            .Distinct()
+            .ToListAsync())
+            .ToHashSet();
+
+        var createdBy = dto.CreatedByUserId ?? User.FindFirstValue(ClaimTypes.NameIdentifier);
+        int created = 0;
+        int skipped = 0;
+        decimal totalAmount = 0m;
+
+        foreach (var resident in activeResidents)
+        {
+            if (alreadyChargedResidentIds.Contains(resident.Id))
+            {
+                skipped++;
+                continue;
+            }
+
+            var tariff = resident.Tariff;
+            if (tariff is null)
+            {
+                skipped++;
+                continue;
+            }
+
+            decimal rent;
+            decimal utilities;
+
+            if (tariff.BillingUnit == "day")
+            {
+                rent = Math.Round(tariff.RentAmount * daysInMonth, 2, MidpointRounding.AwayFromZero);
+                utilities = Math.Round(tariff.UtilitiesAmount * daysInMonth, 2, MidpointRounding.AwayFromZero);
+            }
+            else
+            {
+                rent = tariff.RentAmount;
+                utilities = tariff.UtilitiesAmount;
+            }
+
+            _db.Charges.Add(new Charge
+            {
+                ResidentId = resident.Id,
+                TariffId = resident.TariffId,
+                PeriodStart = periodStart,
+                PeriodEnd = periodEnd,
+                DaysCount = (ushort)daysInMonth,
+                RentAmount = rent,
+                UtilitiesAmount = utilities,
+                DueDate = dto.DueDate,
+                CreatedByUserId = createdBy
+            });
+
+            created++;
+            totalAmount += rent + utilities;
+        }
+
+        if (created > 0)
+            await _db.SaveChangesAsync();
+
+        return Ok(new BulkChargeResultDto(created, skipped, totalAmount, periodStart, periodEnd));
+    }
+
+    [HttpGet("{id:long}/receipt-pdf")]
+    [Authorize(Roles = "admin,accountant,student")]
+    public async Task<IActionResult> DownloadReceiptPdf(ulong id)
+    {
+        var charge = await _db.Charges
+            .Include(c => c.Tariff)
+            .Include(c => c.Resident)
+                .ThenInclude(r => r.User)
+            .FirstOrDefaultAsync(c => c.Id == id);
+
+        if (charge is null)
+            return NotFound("Начисление не найдено.");
+
+        if (IsForbiddenForStudent(charge.ResidentId))
+            return Forbid();
+
+        var studentsMap = await _directory.GetDormitoryStudentsMapAsync();
+        ExternalPersonInfo? ext = null;
+        if (charge.Resident?.User?.IdUser != null)
+            studentsMap.TryGetValue(charge.Resident.User.IdUser, out ext);
+
+        var fullName = !string.IsNullOrWhiteSpace(ext?.FullName)
+            ? ext.FullName
+            : (charge.Resident?.User?.IdUser ?? $"Жилец #{charge.ResidentId}");
+
+        var tariffName = charge.Tariff?.CategoryName ?? $"Тариф #{charge.TariffId}";
+        var pdfBytes = _pdfService.GenerateReceiptPdf(charge, fullName, ext?.GroupName, tariffName);
+
+        var fileName = $"kvitanciya_{charge.Id}_{charge.PeriodStart:yyyy_MM}.pdf";
+        return File(pdfBytes, "application/pdf", fileName);
+    }
+
     [HttpDelete("{id:long}")]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> Delete(ulong id)

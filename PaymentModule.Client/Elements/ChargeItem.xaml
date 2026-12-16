@@ -16,7 +16,8 @@
                 <TextBlock x:Name="AmountsText" FontSize="12.5" Foreground="{StaticResource TextPrimary}" Margin="0,4,0,0"/>
             </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock x:Name="TotalText" FontSize="16" FontWeight="Bold" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                <TextBlock x:Name="TotalText" FontSize="16" FontWeight="Bold" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <Button x:Name="ReceiptPdfBtn" Content="Скачать квитанцию" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="ReceiptPdfBtn_Click"/>
                 <Button x:Name="DeleteBtn" Content="Удалить" Style="{StaticResource DangerBtn}" Click="DeleteBtn_Click"/>
             </StackPanel>
         </Grid>

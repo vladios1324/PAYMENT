@@ -12,13 +12,23 @@ namespace PaymentModule.Server.Controllers;
 [Route("api/[controller]")]
 public class PaymentsController : ControllerBase
 {
+    private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".webp", ".pdf"
+    };
+
     private readonly DatabaseManager _db;
     private readonly ExternalDirectoryService _directory;
+    private readonly GigaChatService _gigaChat;
 
-    public PaymentsController(DatabaseManager db, ExternalDirectoryService directory)
+    public PaymentsController(
+        DatabaseManager db,
+        ExternalDirectoryService directory,
+        GigaChatService gigaChat)
     {
         _db = db;
         _directory = directory;
+        _gigaChat = gigaChat;
     }
 
     [HttpGet]
@@ -27,23 +37,7 @@ public class PaymentsController : ControllerBase
     {
         var names = await _directory.GetAllNamesAsync();
         var payments = await _db.Payments.OrderByDescending(p => p.CreatedAt).ToListAsync();
-
-        var items = payments.Select(p => new
-        {
-            p.Id,
-            p.ResidentId,
-            p.ChargeId,
-            p.Amount,
-            p.ServiceRecipient,
-            p.PaymentPurpose,
-            p.ReceiptNumber,
-            p.ReceiptUrl,
-            p.IsVerified,
-            p.VerifiedByUserId,
-            VerifiedByName = p.VerifiedByUserId != null ? names.GetValueOrDefault(p.VerifiedByUserId) : null,
-            p.CreatedAt
-        });
-        return Ok(items);
+        return Ok(MapPayments(payments, names));
     }
 
     [HttpGet("resident/{residentId:int}")]
@@ -58,34 +52,169 @@ public class PaymentsController : ControllerBase
             .Where(p => p.ResidentId == residentId)
             .OrderByDescending(p => p.CreatedAt)
             .ToListAsync();
-
-        var items = payments.Select(p => new
-        {
-            p.Id,
-            p.ResidentId,
-            p.ChargeId,
-            p.Amount,
-            p.ServiceRecipient,
-            p.PaymentPurpose,
-            p.ReceiptNumber,
-            p.ReceiptUrl,
-            p.IsVerified,
-            p.VerifiedByUserId,
-            VerifiedByName = p.VerifiedByUserId != null ? names.GetValueOrDefault(p.VerifiedByUserId) : null,
-            p.CreatedAt
-        });
-        return Ok(items);
+        return Ok(MapPayments(payments, names));
     }
 
     [HttpGet("unverified")]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> GetUnverified()
     {
-        var items = await _db.Payments
+        var names = await _directory.GetAllNamesAsync();
+        var payments = await _db.Payments
             .Where(p => !p.IsVerified)
             .OrderBy(p => p.CreatedAt)
             .ToListAsync();
-        return Ok(items);
+        return Ok(MapPayments(payments, names));
+    }
+
+    [HttpPost("submit-receipt")]
+    [Authorize(Roles = "admin,accountant,student")]
+    [RequestSizeLimit(10 * 1024 * 1024)]
+    [Consumes("multipart/form-data")]
+    public async Task<IActionResult> SubmitReceipt(
+        [FromForm] SubmitReceiptRequest request,
+        CancellationToken ct)
+    {
+        var file = request.File;
+        var residentId = request.ResidentId;
+
+        uint targetResidentId;
+        if (User.IsInRole("student"))
+        {
+            var claimVal = User.FindFirstValue("resident_id");
+            if (!uint.TryParse(claimVal, out targetResidentId))
+                return Forbid();
+        }
+        else
+        {
+            if (!residentId.HasValue || residentId.Value == 0)
+                return BadRequest("Укажите жильца.");
+            targetResidentId = residentId.Value;
+        }
+
+        if (file is null || file.Length == 0)
+            return BadRequest("Файл чека не передан.");
+
+        if (file.Length > 10 * 1024 * 1024)
+            return BadRequest("Размер файла не должен превышать 10 МБ.");
+
+        var ext = Path.GetExtension(file.FileName);
+        if (string.IsNullOrWhiteSpace(ext) || !AllowedExtensions.Contains(ext))
+            return BadRequest("Допустимы только файлы форматов PDF, JPG, PNG или WEBP.");
+
+        var uploadsDir = GetReceiptsDirectory();
+        Directory.CreateDirectory(uploadsDir);
+
+        var safeFileName = $"{DateTime.UtcNow:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}{ext.ToLowerInvariant()}";
+        var fullPath = Path.Combine(uploadsDir, safeFileName);
+
+        await using (var stream = new FileStream(fullPath, FileMode.Create, FileAccess.Write))
+        {
+            await file.CopyToAsync(stream, ct);
+        }
+
+        ParsedReceiptDto parsed;
+        try
+        {
+            parsed = await _gigaChat.ParseReceiptAsync(fullPath, ext, ct);
+        }
+        catch (Exception ex)
+        {
+            if (System.IO.File.Exists(fullPath))
+                System.IO.File.Delete(fullPath);
+            return StatusCode(502, $"Не удалось распознать чек через GigaChat: {ex.Message}");
+        }
+
+        if (parsed.Amount <= 0)
+        {
+            if (System.IO.File.Exists(fullPath))
+                System.IO.File.Delete(fullPath);
+            return BadRequest("GigaChat не смог определить сумму платежа на чеке. Проверьте файл и попробуйте снова.");
+        }
+
+        var entity = new Payment
+        {
+            ResidentId = targetResidentId,
+            ChargeId = null,
+            Amount = parsed.Amount,
+            ServiceRecipient = parsed.ServiceRecipient,
+            PaymentPurpose = parsed.PaymentPurpose,
+            ReceiptNumber = parsed.ReceiptNumber,
+            ReceiptUrl = $"/api/payments/receipts/{safeFileName}",
+            IsVerified = false
+        };
+
+        _db.Payments.Add(entity);
+        await _db.SaveChangesAsync(ct);
+
+        return CreatedAtAction(nameof(GetByResident), new { residentId = entity.ResidentId }, new
+        {
+            entity.Id,
+            entity.ResidentId,
+            entity.ChargeId,
+            entity.Amount,
+            entity.ServiceRecipient,
+            entity.PaymentPurpose,
+            entity.ReceiptNumber,
+            entity.ReceiptUrl,
+            entity.IsVerified,
+            entity.VerifiedByUserId,
+            entity.CreatedAt
+        });
+    }
+
+    [HttpPost("upload-receipt")]
+    [Authorize(Roles = "admin,accountant,student")]
+    [RequestSizeLimit(10 * 1024 * 1024)]
+    public async Task<IActionResult> UploadReceipt(IFormFile? file)
+    {
+        if (file is null || file.Length == 0)
+            return BadRequest("Файл чека не передан.");
+
+        if (file.Length > 10 * 1024 * 1024)
+            return BadRequest("Размер файла не должен превышать 10 МБ.");
+
+        var ext = Path.GetExtension(file.FileName);
+        if (string.IsNullOrWhiteSpace(ext) || !AllowedExtensions.Contains(ext))
+            return BadRequest("Допустимы только файлы форматов JPG, PNG, WEBP или PDF.");
+
+        var uploadsDir = GetReceiptsDirectory();
+        Directory.CreateDirectory(uploadsDir);
+
+        var safeFileName = $"{DateTime.UtcNow:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}{ext.ToLowerInvariant()}";
+        var fullPath = Path.Combine(uploadsDir, safeFileName);
+
+        await using (var stream = new FileStream(fullPath, FileMode.Create, FileAccess.Write))
+        {
+            await file.CopyToAsync(stream);
+        }
+
+        return Ok(new ReceiptUploadResultDto($"/api/payments/receipts/{safeFileName}", safeFileName));
+    }
+
+    [HttpGet("receipts/{fileName}")]
+    [Authorize(Roles = "admin,accountant,student")]
+    public IActionResult GetReceiptFile(string fileName)
+    {
+        var safeName = Path.GetFileName(fileName);
+        if (string.IsNullOrWhiteSpace(safeName))
+            return BadRequest("Некорректное имя файла.");
+
+        var fullPath = Path.Combine(GetReceiptsDirectory(), safeName);
+        if (!System.IO.File.Exists(fullPath))
+            return NotFound("Файл чека не найден.");
+
+        var ext = Path.GetExtension(safeName).ToLowerInvariant();
+        var contentType = ext switch
+        {
+            ".pdf" => "application/pdf",
+            ".png" => "image/png",
+            ".webp" => "image/webp",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            _ => "application/octet-stream"
+        };
+
+        return PhysicalFile(fullPath, contentType, safeName, enableRangeProcessing: true);
     }
 
     [HttpPost]
@@ -140,6 +269,28 @@ public class PaymentsController : ControllerBase
         return NoContent();
     }
 
+    private static IEnumerable<object> MapPayments(List<Payment> payments, Dictionary<string, string> names)
+    {
+        return payments.Select(p => new
+        {
+            p.Id,
+            p.ResidentId,
+            p.ChargeId,
+            p.Amount,
+            p.ServiceRecipient,
+            p.PaymentPurpose,
+            p.ReceiptNumber,
+            p.ReceiptUrl,
+            p.IsVerified,
+            p.VerifiedByUserId,
+            VerifiedByName = p.VerifiedByUserId != null ? names.GetValueOrDefault(p.VerifiedByUserId) : null,
+            p.CreatedAt
+        });
+    }
+
+    private static string GetReceiptsDirectory() =>
+        Path.Combine(AppContext.BaseDirectory, "uploads", "receipts");
+
     private bool IsForbiddenForStudent(uint targetResidentId)
     {
         if (!User.IsInRole("student"))
@@ -147,4 +298,10 @@ public class PaymentsController : ControllerBase
         var claimVal = User.FindFirstValue("resident_id");
         return !uint.TryParse(claimVal, out var myResidentId) || myResidentId != targetResidentId;
     }
+}
+
+public class SubmitReceiptRequest
+{
+    public IFormFile? File { get; set; }
+    public uint? ResidentId { get; set; }
 }

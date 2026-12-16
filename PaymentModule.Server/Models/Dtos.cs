@@ -60,6 +60,27 @@ public class ChargeDto
     public string? CreatedByUserId { get; set; }
 }
 
+public class BulkChargeDto
+{
+    [Range(2000, 2100)]
+    public int Year { get; set; }
+
+    [Range(1, 12)]
+    public int Month { get; set; }
+
+    public DateOnly DueDate { get; set; }
+
+    [MaxLength(64)]
+    public string? CreatedByUserId { get; set; }
+}
+
+public record BulkChargeResultDto(
+    int Created,
+    int Skipped,
+    decimal TotalAmount,
+    DateOnly PeriodStart,
+    DateOnly PeriodEnd);
+
 public class PaymentDto
 {
     public uint ResidentId { get; set; }
@@ -89,6 +110,14 @@ public class PaymentVerifyDto
     public string? VerifiedByUserId { get; set; }
 }
 
+public record ReceiptUploadResultDto(string ReceiptUrl, string FileName);
+
+public record ParsedReceiptDto(
+    decimal Amount,
+    string? ServiceRecipient,
+    string? PaymentPurpose,
+    string? ReceiptNumber);
+
 public class UserDto
 {
     [MaxLength(64)]
@@ -99,4 +128,20 @@ public class UserDto
     public bool IsActive { get; set; } = true;
 }
 
-public record UsersSyncResultDto(int TotalReceived, int Added, int Skipped, List<string> AddedUserIds);
+public record UsersSyncResultDto(
+    int TotalReceived,
+    int Added,
+    int Skipped,
+    List<string> AddedUserIds,
+    int Deactivated = 0,
+    int Reactivated = 0);
+
+public record DashboardSummaryDto(
+    decimal MonthCharged,
+    decimal MonthPaid,
+    decimal TotalDebt,
+    int UnverifiedCount,
+    int ActiveResidentsCount,
+    int DebtorsCount);
+
+public record AiTextResponseDto(string Text);

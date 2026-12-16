@@ -3,32 +3,32 @@
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       Background="{StaticResource PageBg}">
     <Grid>
-        <Border Width="460" VerticalAlignment="Center" HorizontalAlignment="Center"
+        <Border Width="480" VerticalAlignment="Center" HorizontalAlignment="Center"
                 Background="White" BorderBrush="{StaticResource BorderBrushMain}" BorderThickness="1" CornerRadius="10" Padding="24">
             <StackPanel>
-                <TextBlock Text="Регистрация платежа" FontSize="18" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,16"/>
+                <TextBlock Text="Загрузка чека об оплате" FontSize="18" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,6"/>
+                <TextBlock Text="Загрузите PDF или фото чека из банковского приложения — GigaChat автоматически распознает сумму, ФИО, назначение платежа и номер чека."
+                           FontSize="12.5" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,0,0,18"/>
 
-                <TextBlock Text="Жилец" FontSize="12" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
-                <ComboBox x:Name="ResidentCombo" DisplayMemberPath="DisplayLabel" SelectedValuePath="Id" Margin="0,0,0,12"/>
+                <StackPanel x:Name="ResidentPanel" Margin="0,0,0,14">
+                    <TextBlock Text="Жилец" FontSize="12" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="ResidentCombo" DisplayMemberPath="DisplayLabel" SelectedValuePath="Id"/>
+                </StackPanel>
 
-                <TextBlock Text="Сумма (руб.)" FontSize="12" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
-                <TextBox x:Name="AmountBox" Margin="0,0,0,12"/>
-
-                <TextBlock Text="Получатель услуги (ФИО)" FontSize="12" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
-                <TextBox x:Name="RecipientBox" Margin="0,0,0,12"/>
-
-                <TextBlock Text="Назначение платежа" FontSize="12" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
-                <TextBox x:Name="PurposeBox" Margin="0,0,0,12"/>
-
-                <TextBlock Text="Номер чека" FontSize="12" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
-                <TextBox x:Name="ReceiptNumberBox" Margin="0,0,0,12"/>
-
-                <TextBlock Text="Ссылка на чек" FontSize="12" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
-                <TextBox x:Name="ReceiptUrlBox" Margin="0,0,0,18"/>
+                <Border Background="#F9FAFB" BorderBrush="{StaticResource BorderBrushMain}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,0,18">
+                    <StackPanel>
+                        <TextBlock Text="Файл чека (PDF, JPG, PNG, WEBP)" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,10"/>
+                        <DockPanel>
+                            <Button x:Name="PickFileBtn" DockPanel.Dock="Left" Content="Выбрать чек" Style="{StaticResource SecondaryBtn}" Click="PickFileBtn_Click"/>
+                            <Button x:Name="ClearFileBtn" DockPanel.Dock="Right" Content="Убрать" Style="{StaticResource SecondaryBtn}" Margin="6,0,0,0" Visibility="Collapsed" Click="ClearFileBtn_Click"/>
+                            <TextBlock x:Name="SelectedFileText" Text="Файл не выбран" VerticalAlignment="Center" Margin="12,0,0,0" FontSize="12.5" Foreground="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button Content="Назад" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="BackBtn_Click"/>
-                    <Button Content="Отправить" Style="{StaticResource PrimaryBtn}" Click="SaveBtn_Click"/>
+                    <Button x:Name="SaveBtn" Content="Загрузить и распознать" Style="{StaticResource PrimaryBtn}" Click="SaveBtn_Click"/>
                 </StackPanel>
             </StackPanel>
         </Border>

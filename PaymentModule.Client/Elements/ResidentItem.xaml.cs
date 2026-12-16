@@ -11,7 +11,11 @@ public partial class ResidentItem : UserControl
         InitializeComponent();
 
         var groupPart = !string.IsNullOrWhiteSpace(resident.GroupName) ? $" — группа {resident.GroupName}" : string.Empty;
-        TitleText.Text = $"{residentLabel}{groupPart}";
+        var statusPart = resident.IsActive ? string.Empty : " [Выселен]";
+        TitleText.Text = $"{residentLabel}{groupPart}{statusPart}";
+        if (!resident.IsActive)
+            TitleText.Foreground = (Brush)FindResource("TextSecondary");
+
         TariffText.Text = $"Тариф: {resident.TariffName}";
 
         var parts = new List<string>();
@@ -26,6 +30,7 @@ public partial class ResidentItem : UserControl
     public ResidentItem(BalanceModel debtor)
     {
         InitializeComponent();
+
         var displayName = !string.IsNullOrWhiteSpace(debtor.FullName)
             ? debtor.FullName
             : (!string.IsNullOrWhiteSpace(debtor.IdUser) ? debtor.IdUser : $"Жилец {debtor.ResidentId}");

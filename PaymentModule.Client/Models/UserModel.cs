@@ -16,4 +16,6 @@ public class SyncResultModel
     public int TotalReceived { get; set; }
     public int Added { get; set; }
     public int Skipped { get; set; }
+    public int Deactivated { get; set; }
+    public int Reactivated { get; set; }
 }

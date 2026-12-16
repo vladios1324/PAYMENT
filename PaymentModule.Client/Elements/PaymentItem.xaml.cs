@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -36,6 +38,10 @@ public partial class PaymentItem : UserControl
         DetailsText.Text = $"Номер чека: {(string.IsNullOrWhiteSpace(payment.ReceiptNumber) ? "не указан" : payment.ReceiptNumber)} | Назначение: {(string.IsNullOrWhiteSpace(payment.PaymentPurpose) ? "не указано" : payment.PaymentPurpose)}";
         AmountText.Text = $"{payment.Amount:N2} ₽";
 
+        OpenReceiptBtn.Visibility = !string.IsNullOrWhiteSpace(payment.ReceiptUrl)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
         if (payment.IsVerified)
         {
             var verifier = !string.IsNullOrWhiteSpace(payment.VerifiedByName)
@@ -57,17 +63,49 @@ public partial class PaymentItem : UserControl
         DeleteBtn.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void SelectCheck_Click(object sender, RoutedEventArgs e)
+    private void SelectCheck_Click(object sender, RoutedEventArgs e) => _onSelectionChanged();
+
+    private async void OpenReceiptBtn_Click(object sender, RoutedEventArgs e)
     {
-        _onSelectionChanged();
+        if (string.IsNullOrWhiteSpace(_payment.ReceiptUrl))
+            return;
+
+        try
+        {
+            var url = _payment.ReceiptUrl.Trim();
+            if (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                return;
+            }
+
+            var (bytes, fileName) = await MainWindow.Instance.RunWithLoadingAsync(
+                () => PaymentContext.DownloadReceiptFileAsync(url),
+                "Загрузка файла чека...");
+
+            var tempDir = Path.Combine(Path.GetTempPath(), "PaymentModuleReceipts");
+            Directory.CreateDirectory(tempDir);
+            var tempFile = Path.Combine(tempDir, fileName);
+            await File.WriteAllBytesAsync(tempFile, bytes);
+
+            Process.Start(new ProcessStartInfo(tempFile) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Ошибка открытия чека", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private async void VerifyBtn_Click(object sender, RoutedEventArgs e)
     {
         try
         {
-            await PaymentContext.VerifyAsync(_payment.Id, true);
-            await _onChanged();
+            await MainWindow.Instance.RunWithLoadingAsync(async () =>
+            {
+                await PaymentContext.VerifyAsync(_payment.Id, true);
+                await _onChanged();
+            }, "Подтверждение платежа...");
         }
         catch (Exception ex)
         {
@@ -79,8 +117,11 @@ public partial class PaymentItem : UserControl
     {
         try
         {
-            await PaymentContext.DeleteAsync(_payment.Id);
-            await _onChanged();
+            await MainWindow.Instance.RunWithLoadingAsync(async () =>
+            {
+                await PaymentContext.DeleteAsync(_payment.Id);
+                await _onChanged();
+            }, "Удаление платежа...");
         }
         catch (Exception ex)
         {

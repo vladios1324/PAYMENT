@@ -4,6 +4,7 @@ public class ResidentModel
 {
     public uint Id { get; set; }
     public string? IdUser { get; set; }
+    public bool IsActive { get; set; } = true;
     public string? FullName { get; set; }
     public string? GroupName { get; set; }
     public string? Email { get; set; }
@@ -19,7 +20,8 @@ public class ResidentModel
         {
             var name = !string.IsNullOrWhiteSpace(FullName) ? FullName : $"Жилец {Id}";
             var group = !string.IsNullOrWhiteSpace(GroupName) ? $" ({GroupName})" : string.Empty;
-            return $"{name}{group} — {TariffName}";
+            var status = IsActive ? string.Empty : " [Выселен]";
+            return $"{name}{group}{status} — {TariffName}";
         }
     }
 }
