@@ -103,9 +103,26 @@ public static class PaymentContext
             throw new Exception(await ApiContext.ReadErrorAsync(response));
 
         var bytes = await response.Content.ReadAsByteArrayAsync();
-        var fileName = Path.GetFileName(relative);
+
+        var cd = response.Content.Headers.ContentDisposition;
+        var fileName = cd?.FileNameStar ?? cd?.FileName?.Trim('"');
+
         if (string.IsNullOrWhiteSpace(fileName))
-            fileName = "receipt.pdf";
+        {
+            var ext = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant() switch
+            {
+                "application/pdf" => ".pdf",
+                "image/png" => ".png",
+                "image/webp" => ".webp",
+                "image/jpeg" => ".jpg",
+                _ => Path.GetExtension(relative)
+            };
+
+            if (string.IsNullOrWhiteSpace(ext))
+                ext = ".pdf";
+
+            fileName = $"receipt_{DateTime.Now:yyyyMMdd_HHmmss}{ext}";
+        }
 
         return (bytes, fileName);
     }

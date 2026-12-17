@@ -40,6 +40,21 @@ public class Payment
     [StringLength(500)]
     public string? ReceiptUrl { get; set; }
 
+    [Column("receipt_file_data", TypeName = "longblob")]
+    public byte[]? ReceiptFileData { get; set; }
+
+    [Column("receipt_file_name")]
+    [StringLength(255)]
+    public string? ReceiptFileName { get; set; }
+
+    [Column("receipt_content_type")]
+    [StringLength(100)]
+    public string? ReceiptContentType { get; set; }
+
+    [Column("receipt_file_hash")]
+    [StringLength(64)]
+    public string? ReceiptFileHash { get; set; }
+
     [Column("is_verified")]
     public bool IsVerified { get; set; }
 

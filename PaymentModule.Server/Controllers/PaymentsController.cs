@@ -37,7 +37,15 @@ public class PaymentsController : ControllerBase
     public async Task<IActionResult> GetAll()
     {
         var names = await _directory.GetAllNamesAsync();
-        var payments = await _db.Payments.OrderByDescending(p => p.CreatedAt).ToListAsync();
+        var payments = await _db.Payments
+            .AsNoTracking()
+            .OrderByDescending(p => p.CreatedAt)
+            .Select(p => new PaymentListProjection(
+                p.Id, p.ResidentId, p.ChargeId, p.Amount,
+                p.ServiceRecipient, p.PaymentPurpose, p.ReceiptNumber,
+                p.ReceiptUrl, p.IsVerified, p.VerifiedByUserId, p.CreatedAt))
+            .ToListAsync();
+
         return Ok(MapPayments(payments, names));
     }
 
@@ -50,9 +58,15 @@ public class PaymentsController : ControllerBase
 
         var names = await _directory.GetAllNamesAsync();
         var payments = await _db.Payments
+            .AsNoTracking()
             .Where(p => p.ResidentId == residentId)
             .OrderByDescending(p => p.CreatedAt)
+            .Select(p => new PaymentListProjection(
+                p.Id, p.ResidentId, p.ChargeId, p.Amount,
+                p.ServiceRecipient, p.PaymentPurpose, p.ReceiptNumber,
+                p.ReceiptUrl, p.IsVerified, p.VerifiedByUserId, p.CreatedAt))
             .ToListAsync();
+
         return Ok(MapPayments(payments, names));
     }
 
@@ -62,14 +76,20 @@ public class PaymentsController : ControllerBase
     {
         var names = await _directory.GetAllNamesAsync();
         var payments = await _db.Payments
+            .AsNoTracking()
             .Where(p => !p.IsVerified)
             .OrderBy(p => p.CreatedAt)
+            .Select(p => new PaymentListProjection(
+                p.Id, p.ResidentId, p.ChargeId, p.Amount,
+                p.ServiceRecipient, p.PaymentPurpose, p.ReceiptNumber,
+                p.ReceiptUrl, p.IsVerified, p.VerifiedByUserId, p.CreatedAt))
             .ToListAsync();
+
         return Ok(MapPayments(payments, names));
     }
 
     /// <summary>
-    /// Шаг 1: загрузка и распознавание чека через GigaChat без сохранения платежа в БД (предпросмотр)
+    /// распознавание чека через GigaChat без сохранения в БД
     /// </summary>
     [HttpPost("recognize-receipt")]
     [Authorize(Roles = "admin,accountant,student")]
@@ -90,7 +110,6 @@ public class PaymentsController : ControllerBase
         if (string.IsNullOrWhiteSpace(ext) || !AllowedExtensions.Contains(ext))
             return BadRequest("Допустимы только файлы форматов PDF, JPG, PNG или WEBP.");
 
-        // Проверка 1: дубликат по SHA-256 хэшу файла (до вызова GigaChat)
         string fileHash;
         await using (var hashStream = file.OpenReadStream())
         {
@@ -98,22 +117,14 @@ public class PaymentsController : ControllerBase
             fileHash = Convert.ToHexString(hashBytes).ToLowerInvariant();
         }
 
-        var hashUrlPrefix = $"/api/payments/receipts/{fileHash}_";
-        var duplicateByFile = await _db.Payments
-            .AsNoTracking()
-            .AnyAsync(p =>
-                (!request.ExcludePaymentId.HasValue || p.Id != request.ExcludePaymentId.Value) &&
-                p.ReceiptUrl != null &&
-                p.ReceiptUrl.StartsWith(hashUrlPrefix), ct);
-
-        if (duplicateByFile)
+        if (await ExistsFileHashAsync(fileHash, request.ExcludePaymentId, ct))
             return Conflict("Этот файл чека уже был загружен ранее. Повторная отправка одного и того же чека запрещена.");
 
-        var uploadsDir = GetReceiptsDirectory();
-        Directory.CreateDirectory(uploadsDir);
+        var pendingDir = GetPendingReceiptsDirectory();
+        Directory.CreateDirectory(pendingDir);
 
         var safeFileName = $"{fileHash}_{DateTime.UtcNow:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}{ext.ToLowerInvariant()}";
-        var fullPath = Path.Combine(uploadsDir, safeFileName);
+        var fullPath = Path.Combine(pendingDir, safeFileName);
 
         await using (var stream = new FileStream(fullPath, FileMode.Create, FileAccess.Write))
         {
@@ -127,27 +138,22 @@ public class PaymentsController : ControllerBase
         }
         catch (Exception ex)
         {
-            if (System.IO.File.Exists(fullPath))
-                System.IO.File.Delete(fullPath);
+            TryDeleteFile(fullPath);
             return StatusCode(502, $"Не удалось распознать чек через GigaChat: {ex.Message}");
         }
 
         if (parsed.Amount <= 0)
         {
-            if (System.IO.File.Exists(fullPath))
-                System.IO.File.Delete(fullPath);
+            TryDeleteFile(fullPath);
             return BadRequest("GigaChat не смог определить сумму платежа на чеке. Проверьте файл и попробуйте снова.");
         }
 
-        // Проверка 2: дубликат по номеру чека (СУИП / СБП ID / УПНО)
         var normalizedReceiptNumber = NormalizeReceiptNumber(parsed.ReceiptNumber);
         if (!string.IsNullOrEmpty(normalizedReceiptNumber))
         {
-            var duplicateByNumber = await ExistsReceiptNumberAsync(normalizedReceiptNumber, request.ExcludePaymentId, ct);
-            if (duplicateByNumber)
+            if (await ExistsReceiptNumberAsync(normalizedReceiptNumber, request.ExcludePaymentId, ct))
             {
-                if (System.IO.File.Exists(fullPath))
-                    System.IO.File.Delete(fullPath);
+                TryDeleteFile(fullPath);
                 return Conflict($"Чек с номером {normalizedReceiptNumber} уже был загружен ранее. Повторная отправка запрещена.");
             }
         }
@@ -157,11 +163,11 @@ public class PaymentsController : ControllerBase
             parsed.ServiceRecipient,
             parsed.PaymentPurpose,
             normalizedReceiptNumber ?? parsed.ReceiptNumber,
-            $"/api/payments/receipts/{safeFileName}"));
+            $"/api/payments/pending/{safeFileName}"));
     }
 
     /// <summary>
-    /// Шаг 2: подтверждение и отправка ранее распознанного чека на проверку бухгалтеру
+    /// подтверждение и сохранение платежа + самого файла чека в БД
     /// </summary>
     [HttpPost("confirm-receipt")]
     [Authorize(Roles = "admin,accountant,student")]
@@ -188,26 +194,28 @@ public class PaymentsController : ControllerBase
         if (string.IsNullOrWhiteSpace(safeFileName))
             return BadRequest("Некорректная ссылка на файл чека.");
 
-        var fullPath = Path.Combine(GetReceiptsDirectory(), safeFileName);
-        if (!System.IO.File.Exists(fullPath))
-            return BadRequest("Файл чека не найден на сервере. Повторите распознавание.");
+        var pendingPath = Path.Combine(GetPendingReceiptsDirectory(), safeFileName);
+        if (!System.IO.File.Exists(pendingPath))
+            return BadRequest("Временный файл чека не найден. Повторите распознавание.");
 
-        var hashPrefix = ExtractHashPrefix(safeFileName);
-        if (hashPrefix != null)
+        var fileBytes = await System.IO.File.ReadAllBytesAsync(pendingPath, ct);
+        var fileHash = Convert.ToHexString(SHA256.HashData(fileBytes)).ToLowerInvariant();
+        var contentType = GetContentType(safeFileName);
+
+        if (await ExistsFileHashAsync(fileHash, null, ct))
         {
-            var duplicateByFile = await _db.Payments
-                .AsNoTracking()
-                .AnyAsync(p => p.ReceiptUrl != null && p.ReceiptUrl.StartsWith($"/api/payments/receipts/{hashPrefix}_"), ct);
-
-            if (duplicateByFile)
-                return Conflict("Этот файл чека уже был отправлен ранее.");
+            TryDeleteFile(pendingPath);
+            return Conflict("Этот файл чека уже был отправлен ранее.");
         }
 
         var normalizedReceiptNumber = NormalizeReceiptNumber(dto.ReceiptNumber);
         if (!string.IsNullOrEmpty(normalizedReceiptNumber))
         {
             if (await ExistsReceiptNumberAsync(normalizedReceiptNumber, null, ct))
+            {
+                TryDeleteFile(pendingPath);
                 return Conflict($"Чек с номером {normalizedReceiptNumber} уже был отправлен ранее.");
+            }
         }
 
         var entity = new Payment
@@ -218,12 +226,20 @@ public class PaymentsController : ControllerBase
             ServiceRecipient = dto.ServiceRecipient,
             PaymentPurpose = dto.PaymentPurpose,
             ReceiptNumber = normalizedReceiptNumber ?? dto.ReceiptNumber,
-            ReceiptUrl = $"/api/payments/receipts/{safeFileName}",
+            ReceiptFileData = fileBytes,
+            ReceiptFileName = safeFileName,
+            ReceiptContentType = contentType,
+            ReceiptFileHash = fileHash,
             IsVerified = false
         };
 
         _db.Payments.Add(entity);
         await _db.SaveChangesAsync(ct);
+
+        entity.ReceiptUrl = $"/api/payments/{entity.Id}/receipt-file";
+        await _db.SaveChangesAsync(ct);
+
+        TryDeleteFile(pendingPath);
 
         return CreatedAtAction(nameof(GetByResident), new { residentId = entity.ResidentId }, new
         {
@@ -242,7 +258,7 @@ public class PaymentsController : ControllerBase
     }
 
     /// <summary>
-    /// Замена чека у ранее отправленного неподтверждённого платежа
+    /// Замена чека у неподтверждённого платежа с перезаписью файла в БД
     /// </summary>
     [HttpPut("{id:long}/receipt")]
     [Authorize(Roles = "admin,accountant,student")]
@@ -265,29 +281,29 @@ public class PaymentsController : ControllerBase
         if (string.IsNullOrWhiteSpace(safeFileName))
             return BadRequest("Некорректная ссылка на файл чека.");
 
-        var fullPath = Path.Combine(GetReceiptsDirectory(), safeFileName);
-        if (!System.IO.File.Exists(fullPath))
-            return BadRequest("Файл чека не найден на сервере. Повторите распознавание.");
+        var pendingPath = Path.Combine(GetPendingReceiptsDirectory(), safeFileName);
+        if (!System.IO.File.Exists(pendingPath))
+            return BadRequest("Временный файл чека не найден. Повторите распознавание.");
 
-        var hashPrefix = ExtractHashPrefix(safeFileName);
-        if (hashPrefix != null)
+        var fileBytes = await System.IO.File.ReadAllBytesAsync(pendingPath, ct);
+        var fileHash = Convert.ToHexString(SHA256.HashData(fileBytes)).ToLowerInvariant();
+        var contentType = GetContentType(safeFileName);
+
+        if (await ExistsFileHashAsync(fileHash, entity.Id, ct))
         {
-            var duplicateByFile = await _db.Payments
-                .AsNoTracking()
-                .AnyAsync(p => p.Id != entity.Id && p.ReceiptUrl != null && p.ReceiptUrl.StartsWith($"/api/payments/receipts/{hashPrefix}_"), ct);
-
-            if (duplicateByFile)
-                return Conflict("Этот файл чека уже используется в другом платеже.");
+            TryDeleteFile(pendingPath);
+            return Conflict("Этот файл чека уже используется в другом платеже.");
         }
 
         var normalizedReceiptNumber = NormalizeReceiptNumber(dto.ReceiptNumber);
         if (!string.IsNullOrEmpty(normalizedReceiptNumber))
         {
             if (await ExistsReceiptNumberAsync(normalizedReceiptNumber, entity.Id, ct))
+            {
+                TryDeleteFile(pendingPath);
                 return Conflict($"Чек с номером {normalizedReceiptNumber} уже используется в другом платеже.");
+            }
         }
-
-        var oldReceiptUrl = entity.ReceiptUrl;
 
         if (!User.IsInRole("student") && dto.ResidentId.HasValue && dto.ResidentId.Value > 0)
             entity.ResidentId = dto.ResidentId.Value;
@@ -296,12 +312,14 @@ public class PaymentsController : ControllerBase
         entity.ServiceRecipient = dto.ServiceRecipient;
         entity.PaymentPurpose = dto.PaymentPurpose;
         entity.ReceiptNumber = normalizedReceiptNumber ?? dto.ReceiptNumber;
-        entity.ReceiptUrl = $"/api/payments/receipts/{safeFileName}";
+        entity.ReceiptFileData = fileBytes;
+        entity.ReceiptFileName = safeFileName;
+        entity.ReceiptContentType = contentType;
+        entity.ReceiptFileHash = fileHash;
+        entity.ReceiptUrl = $"/api/payments/{entity.Id}/receipt-file";
 
         await _db.SaveChangesAsync(ct);
-
-        if (!string.Equals(oldReceiptUrl, entity.ReceiptUrl, StringComparison.OrdinalIgnoreCase))
-            await TryDeleteReceiptFileIfUnusedAsync(oldReceiptUrl, entity.Id, ct);
+        TryDeleteFile(pendingPath);
 
         return Ok(new
         {
@@ -319,29 +337,61 @@ public class PaymentsController : ControllerBase
         });
     }
 
+    /// <summary>
+    /// Скачивание файла чека напрямую из БД
+    /// </summary>
+    [HttpGet("{id:long}/receipt-file")]
+    [Authorize(Roles = "admin,accountant,student")]
+    public async Task<IActionResult> GetReceiptFileFromDb(ulong id, CancellationToken ct)
+    {
+        var row = await _db.Payments
+            .AsNoTracking()
+            .Where(p => p.Id == id)
+            .Select(p => new
+            {
+                p.ResidentId,
+                p.ReceiptFileData,
+                p.ReceiptFileName,
+                p.ReceiptContentType
+            })
+            .FirstOrDefaultAsync(ct);
+
+        if (row is null)
+            return NotFound("Платеж не найден.");
+
+        if (IsForbiddenForStudent(row.ResidentId))
+            return Forbid();
+
+        if (row.ReceiptFileData is null || row.ReceiptFileData.Length == 0)
+            return NotFound("Файл чека в базе данных отсутствует.");
+
+        var fileName = !string.IsNullOrWhiteSpace(row.ReceiptFileName)
+            ? row.ReceiptFileName
+            : $"receipt_{id}.pdf";
+
+        var contentType = !string.IsNullOrWhiteSpace(row.ReceiptContentType)
+            ? row.ReceiptContentType
+            : GetContentType(fileName);
+
+        return File(row.ReceiptFileData, contentType, fileName);
+    }
+
+    /// <summary>
+    /// Запасной маршрут для старых чеков, загруженных до переноса в БД
+    /// </summary>
     [HttpGet("receipts/{fileName}")]
     [Authorize(Roles = "admin,accountant,student")]
-    public IActionResult GetReceiptFile(string fileName)
+    public IActionResult GetLegacyReceiptFile(string fileName)
     {
         var safeName = Path.GetFileName(fileName);
         if (string.IsNullOrWhiteSpace(safeName))
             return BadRequest("Некорректное имя файла.");
 
-        var fullPath = Path.Combine(GetReceiptsDirectory(), safeName);
+        var fullPath = Path.Combine(AppContext.BaseDirectory, "uploads", "receipts", safeName);
         if (!System.IO.File.Exists(fullPath))
             return NotFound("Файл чека не найден.");
 
-        var ext = Path.GetExtension(safeName).ToLowerInvariant();
-        var contentType = ext switch
-        {
-            ".pdf" => "application/pdf",
-            ".png" => "image/png",
-            ".webp" => "image/webp",
-            ".jpg" or ".jpeg" => "image/jpeg",
-            _ => "application/octet-stream"
-        };
-
-        return PhysicalFile(fullPath, contentType, safeName, enableRangeProcessing: true);
+        return PhysicalFile(fullPath, GetContentType(safeName), safeName, enableRangeProcessing: true);
     }
 
     [HttpPost]
@@ -406,12 +456,20 @@ public class PaymentsController : ControllerBase
                 return BadRequest("Нельзя удалить уже подтверждённый платёж.");
         }
 
-        var oldReceiptUrl = entity.ReceiptUrl;
         _db.Payments.Remove(entity);
         await _db.SaveChangesAsync(ct);
-
-        await TryDeleteReceiptFileIfUnusedAsync(oldReceiptUrl, id, ct);
         return NoContent();
+    }
+
+    private async Task<bool> ExistsFileHashAsync(string fileHash, ulong? excludePaymentId, CancellationToken ct)
+    {
+        var legacyPrefix = $"/api/payments/receipts/{fileHash}_";
+        return await _db.Payments
+            .AsNoTracking()
+            .AnyAsync(p =>
+                (!excludePaymentId.HasValue || p.Id != excludePaymentId.Value) &&
+                (p.ReceiptFileHash == fileHash ||
+                 (p.ReceiptUrl != null && p.ReceiptUrl.StartsWith(legacyPrefix))), ct);
     }
 
     private async Task<bool> ExistsReceiptNumberAsync(string normalizedNumber, ulong? excludePaymentId, CancellationToken ct)
@@ -428,26 +486,24 @@ public class PaymentsController : ControllerBase
             string.Equals(NormalizeReceiptNumber(n), normalizedNumber, StringComparison.OrdinalIgnoreCase));
     }
 
-    private async Task TryDeleteReceiptFileIfUnusedAsync(string? receiptUrl, ulong? excludePaymentId, CancellationToken ct)
+    private static string GetContentType(string fileName)
     {
-        var safeName = ExtractSafeFileName(receiptUrl);
-        if (string.IsNullOrWhiteSpace(safeName))
-            return;
-
-        var stillUsed = await _db.Payments
-            .AsNoTracking()
-            .AnyAsync(p =>
-                (!excludePaymentId.HasValue || p.Id != excludePaymentId.Value) &&
-                p.ReceiptUrl == receiptUrl, ct);
-
-        if (stillUsed)
-            return;
-
-        var fullPath = Path.Combine(GetReceiptsDirectory(), safeName);
-        if (System.IO.File.Exists(fullPath))
+        return Path.GetExtension(fileName).ToLowerInvariant() switch
         {
-            try { System.IO.File.Delete(fullPath); }
-            catch { /* не блокируем ответ при ошибке удаления файла */ }
+            ".pdf" => "application/pdf",
+            ".png" => "image/png",
+            ".webp" => "image/webp",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            _ => "application/octet-stream"
+        };
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        if (System.IO.File.Exists(path))
+        {
+            try { System.IO.File.Delete(path); }
+            catch { }
         }
     }
 
@@ -456,14 +512,6 @@ public class PaymentsController : ControllerBase
         if (string.IsNullOrWhiteSpace(receiptUrl))
             return null;
         return Path.GetFileName(receiptUrl.Trim());
-    }
-
-    private static string? ExtractHashPrefix(string safeFileName)
-    {
-        var idx = safeFileName.IndexOf('_');
-        if (idx == 64)
-            return safeFileName[..64];
-        return null;
     }
 
     private static string? NormalizeReceiptNumber(string? value)
@@ -475,7 +523,7 @@ public class PaymentsController : ControllerBase
         return cleaned.Length > 0 ? cleaned : null;
     }
 
-    private static IEnumerable<object> MapPayments(List<Payment> payments, Dictionary<string, string> names)
+    private static IEnumerable<object> MapPayments(List<PaymentListProjection> payments, Dictionary<string, string> names)
     {
         return payments.Select(p => new
         {
@@ -494,8 +542,8 @@ public class PaymentsController : ControllerBase
         });
     }
 
-    private static string GetReceiptsDirectory() =>
-        Path.Combine(AppContext.BaseDirectory, "uploads", "receipts");
+    private static string GetPendingReceiptsDirectory() =>
+        Path.Combine(AppContext.BaseDirectory, "uploads", "pending");
 
     private bool IsForbiddenForStudent(uint targetResidentId)
     {
@@ -505,6 +553,19 @@ public class PaymentsController : ControllerBase
         return !uint.TryParse(claimVal, out var myResidentId) || myResidentId != targetResidentId;
     }
 }
+
+public record PaymentListProjection(
+    ulong Id,
+    uint ResidentId,
+    ulong? ChargeId,
+    decimal Amount,
+    string? ServiceRecipient,
+    string? PaymentPurpose,
+    string? ReceiptNumber,
+    string? ReceiptUrl,
+    bool IsVerified,
+    string? VerifiedByUserId,
+    DateTime? CreatedAt);
 
 public class RecognizeReceiptRequest
 {
