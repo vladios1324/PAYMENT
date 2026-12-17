@@ -12,7 +12,7 @@ public static class ApiContext
         PropertyNameCaseInsensitive = true
     };
 
-    public static string BaseUrl { get; private set; } = "https://localhost:7215";
+    public static string BaseUrl { get; private set; } = "http://localhost:5215";
     public static AuthModel? CurrentUser { get; set; }
     public static HttpClient Client { get; private set; } = CreateClient(BaseUrl);
 

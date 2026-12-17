@@ -14,23 +14,30 @@ public partial class LoginPage : Page
     private async void LoginBtn_Click(object sender, RoutedEventArgs e)
     {
         ErrorText.Visibility = Visibility.Collapsed;
+        LoginBtn.IsEnabled = false;
+        LoginBtn.Content = "Вход...";
 
         try
         {
+            var login = LoginBox.Text.Trim();
+            var password = PasswordBox.Password;
+
             await MainWindow.Instance.RunWithLoadingAsync(async () =>
             {
-                ApiContext.SetBaseUrl(ApiUrlBox.Text);
-                await AuthContext.LoginAsync(LoginBox.Text.Trim(), PasswordBox.Password);
-            }, "Выполняется вход...");
+                await AuthContext.LoginAsync(login, password);
+            });
 
-            App.Log($"Успешный вход (сервер: {ApiUrlBox.Text.Trim()})");
             MainWindow.Instance.OpenPage(new MainPage());
         }
         catch (Exception ex)
         {
-            App.Log($"Ошибка входа для «{LoginBox.Text.Trim()}»: {ex.Message}");
             ErrorText.Text = ex.Message;
             ErrorText.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            LoginBtn.IsEnabled = true;
+            LoginBtn.Content = "Войти";
         }
     }
 }

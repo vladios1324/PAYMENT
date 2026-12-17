@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -27,6 +26,9 @@ public class ResidentsController : ControllerBase
         _directory = directory;
     }
 
+    /// <summary>
+    /// Получение всех жильцов с добавлением новых проживающих из внешнего API студентов
+    /// </summary>
     [HttpGet]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> GetAll()
@@ -65,16 +67,18 @@ public class ResidentsController : ControllerBase
                 };
             });
 
-        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр списка жильцов (всего: {residents.Count})");
         return Ok(items);
     }
 
+    /// <summary>
+    /// Принудительная синхронизация проживающих в общежитии из внешнего API студентов
+    /// (с авто-деактивацией выселенных; ручное отключение студентов администратором сохраняется)
+    /// </summary>
     [HttpPost("sync")]
     [Authorize(Roles = "admin,accountant")]
     public async Task<IActionResult> SyncDormitory()
     {
         var (total, addedIds, deactivated, reactivated) = await SyncDormitoryStudentsInternalAsync(forceRefresh: true);
-        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Синхронизация жильцов: получено {total}, добавлено {addedIds.Count}, отключено {deactivated}, восстановлено {reactivated}");
         return Ok(new UsersSyncResultDto(total, addedIds.Count, total - addedIds.Count, addedIds, deactivated, reactivated));
     }
 
@@ -98,7 +102,6 @@ public class ResidentsController : ControllerBase
         if (resident.User?.IdUser != null)
             studentsMap.TryGetValue(resident.User.IdUser, out ext);
 
-        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр жильца #{id}");
         return Ok(new
         {
             resident.Id,
@@ -133,7 +136,6 @@ public class ResidentsController : ControllerBase
         if (balance.IdUser != null)
             studentsMap.TryGetValue(balance.IdUser, out ext);
 
-        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр баланса жильца #{id} (баланс: {balance.Balance:F2} руб.)");
         return Ok(new
         {
             balance.ResidentId,
@@ -177,7 +179,6 @@ public class ResidentsController : ControllerBase
                 b.Balance
             };
         });
-        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр списка должников (всего: {debtors.Count})");
         return Ok(items);
     }
 
@@ -193,7 +194,6 @@ public class ResidentsController : ControllerBase
         };
         _db.Residents.Add(entity);
         await _db.SaveChangesAsync();
-        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Добавлен жилец #{entity.Id} (тариф #{entity.TariffId})");
         return CreatedAtAction(nameof(GetById), new { id = entity.Id }, entity);
     }
 
@@ -209,7 +209,6 @@ public class ResidentsController : ControllerBase
         entity.BenefitDoc = dto.BenefitDoc;
         entity.SyncedAt = dto.SyncedAt ?? DateTime.Now;
         await _db.SaveChangesAsync();
-        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Обновлен жилец #{id} (тариф #{dto.TariffId}, льгота: {dto.BenefitDoc ?? "нет"})");
         return NoContent();
     }
 
@@ -225,12 +224,10 @@ public class ResidentsController : ControllerBase
         try
         {
             await _db.SaveChangesAsync();
-            Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Удален жилец #{id}");
             return NoContent();
         }
         catch (DbUpdateException)
         {
-            Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Ошибка удаления жильца #{id}: есть история операций");
             return Conflict("Нельзя удалить жильца с историей операций.");
         }
     }
@@ -266,20 +263,13 @@ public class ResidentsController : ControllerBase
 
         var addedIds = new List<string>();
         int deactivated = 0;
-        int reactivated = 0;
+        const int reactivated = 0;
         var hasChanges = false;
 
         foreach (var st in studentsMap.Values)
         {
             if (existingUsers.TryGetValue(st.IdUser, out var existing))
             {
-                if (existing.IsActive != true)
-                {
-                    existing.IsActive = true;
-                    reactivated++;
-                    hasChanges = true;
-                }
-
                 if (!existing.ResidentId.HasValue)
                 {
                     existing.Resident = new Resident
@@ -308,16 +298,19 @@ public class ResidentsController : ControllerBase
             hasChanges = true;
         }
 
-        foreach (var existing in existingUsers.Values)
+        if (forceRefresh)
         {
-            if (!existing.ResidentId.HasValue)
-                continue;
-
-            if (!studentsMap.ContainsKey(existing.IdUser) && existing.IsActive != false)
+            foreach (var existing in existingUsers.Values)
             {
-                existing.IsActive = false;
-                deactivated++;
-                hasChanges = true;
+                if (!existing.ResidentId.HasValue)
+                    continue;
+
+                if (!studentsMap.ContainsKey(existing.IdUser) && existing.IsActive != false)
+                {
+                    existing.IsActive = false;
+                    deactivated++;
+                    hasChanges = true;
+                }
             }
         }
 
@@ -326,8 +319,6 @@ public class ResidentsController : ControllerBase
 
         return (studentsMap.Count, addedIds, deactivated, reactivated);
     }
-
-    private string CurrentUser() => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "Гость";
 
     private bool IsForbiddenForStudent(uint targetResidentId)
     {
