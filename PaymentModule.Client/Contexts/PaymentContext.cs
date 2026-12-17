@@ -6,6 +6,15 @@ using PaymentModule.Client.Models;
 
 namespace PaymentModule.Client.Contexts;
 
+public class RecognizedReceiptModel
+{
+    public decimal Amount { get; set; }
+    public string? ServiceRecipient { get; set; }
+    public string? PaymentPurpose { get; set; }
+    public string? ReceiptNumber { get; set; }
+    public string ReceiptUrl { get; set; } = string.Empty;
+}
+
 public static class PaymentContext
 {
     public static async Task<List<PaymentModel>> GetAllAsync()
@@ -32,18 +41,54 @@ public static class PaymentContext
         return await response.Content.ReadFromJsonAsync<List<PaymentModel>>(ApiContext.JsonOptions) ?? new();
     }
 
-    public static async Task<PaymentModel> SubmitReceiptAsync(uint? residentId, string localFilePath)
+    public static async Task<RecognizedReceiptModel> RecognizeReceiptAsync(string localFilePath, ulong? excludePaymentId = null)
     {
         using var form = new MultipartFormDataContent();
-        if (residentId.HasValue)
-            form.Add(new StringContent(residentId.Value.ToString()), "residentId");
+        if (excludePaymentId.HasValue)
+            form.Add(new StringContent(excludePaymentId.Value.ToString()), "excludePaymentId");
 
         await using var fs = File.OpenRead(localFilePath);
         using var streamContent = new StreamContent(fs);
         streamContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         form.Add(streamContent, "file", Path.GetFileName(localFilePath));
 
-        var response = await ApiContext.Client.PostAsync("api/payments/submit-receipt", form);
+        var response = await ApiContext.Client.PostAsync("api/payments/recognize-receipt", form);
+        if (!response.IsSuccessStatusCode)
+            throw new Exception(await ApiContext.ReadErrorAsync(response));
+
+        return (await response.Content.ReadFromJsonAsync<RecognizedReceiptModel>(ApiContext.JsonOptions))!;
+    }
+
+    public static async Task<PaymentModel> ConfirmReceiptAsync(uint? residentId, RecognizedReceiptModel recognized)
+    {
+        var response = await ApiContext.Client.PostAsJsonAsync("api/payments/confirm-receipt", new
+        {
+            residentId,
+            amount = recognized.Amount,
+            serviceRecipient = recognized.ServiceRecipient,
+            paymentPurpose = recognized.PaymentPurpose,
+            receiptNumber = recognized.ReceiptNumber,
+            receiptUrl = recognized.ReceiptUrl
+        });
+
+        if (!response.IsSuccessStatusCode)
+            throw new Exception(await ApiContext.ReadErrorAsync(response));
+
+        return (await response.Content.ReadFromJsonAsync<PaymentModel>(ApiContext.JsonOptions))!;
+    }
+
+    public static async Task<PaymentModel> UpdateReceiptAsync(ulong paymentId, uint? residentId, RecognizedReceiptModel recognized)
+    {
+        var response = await ApiContext.Client.PutAsJsonAsync($"api/payments/{paymentId}/receipt", new
+        {
+            residentId,
+            amount = recognized.Amount,
+            serviceRecipient = recognized.ServiceRecipient,
+            paymentPurpose = recognized.PaymentPurpose,
+            receiptNumber = recognized.ReceiptNumber,
+            receiptUrl = recognized.ReceiptUrl
+        });
+
         if (!response.IsSuccessStatusCode)
             throw new Exception(await ApiContext.ReadErrorAsync(response));
 

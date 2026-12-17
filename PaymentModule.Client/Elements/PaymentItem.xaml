@@ -18,6 +18,7 @@
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock x:Name="AmountText" FontSize="16" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" Margin="0,0,12,0"/>
                 <Button x:Name="OpenReceiptBtn" Content="Открыть чек" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="OpenReceiptBtn_Click"/>
+                <Button x:Name="EditReceiptBtn" Content="Изменить чек" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Visibility="Collapsed" Click="EditReceiptBtn_Click"/>
                 <Button x:Name="VerifyBtn" Content="Подтвердить" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="VerifyBtn_Click"/>
                 <Button x:Name="DeleteBtn" Content="Удалить" Style="{StaticResource DangerBtn}" Click="DeleteBtn_Click"/>
             </StackPanel>

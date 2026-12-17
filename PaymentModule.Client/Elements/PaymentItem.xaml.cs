@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using PaymentModule.Client.Contexts;
 using PaymentModule.Client.Models;
+using PaymentModule.Client.Pages;
 
 namespace PaymentModule.Client.Elements;
 
@@ -51,25 +52,36 @@ public partial class PaymentItem : UserControl
             StatusText.Text = $"Подтвержден ({verifier})";
             StatusText.Foreground = (Brush)FindResource("SuccessBrush");
             VerifyBtn.Visibility = Visibility.Collapsed;
+            EditReceiptBtn.Visibility = Visibility.Collapsed;
         }
         else
         {
             StatusText.Text = "Ожидает проверки";
             StatusText.Foreground = (Brush)FindResource("DangerBrush");
             VerifyBtn.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
+            EditReceiptBtn.Visibility = Visibility.Visible;
         }
 
         SelectCheck.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
-        DeleteBtn.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
+        DeleteBtn.Visibility = (canManage || !payment.IsVerified) ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void SelectCheck_Click(object sender, RoutedEventArgs e) => _onSelectionChanged();
+    private void SelectCheck_Click(object sender, RoutedEventArgs e)
+    {
+        _onSelectionChanged();
+    }
+
+    private void EditReceiptBtn_Click(object sender, RoutedEventArgs e)
+    {
+        MainWindow.Instance.OpenPage(new AddPaymentPage(_payment));
+    }
 
     private async void OpenReceiptBtn_Click(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(_payment.ReceiptUrl))
             return;
 
+        OpenReceiptBtn.IsEnabled = false;
         try
         {
             var url = _payment.ReceiptUrl.Trim();
@@ -80,21 +92,25 @@ public partial class PaymentItem : UserControl
                 return;
             }
 
-            var (bytes, fileName) = await MainWindow.Instance.RunWithLoadingAsync(
-                () => PaymentContext.DownloadReceiptFileAsync(url),
-                "Загрузка файла чека...");
+            string tempFile = string.Empty;
+            await MainWindow.Instance.RunWithLoadingAsync(async () =>
+            {
+                var (bytes, fileName) = await PaymentContext.DownloadReceiptFileAsync(url);
+                var tempDir = Path.Combine(Path.GetTempPath(), "PaymentModuleReceipts");
+                Directory.CreateDirectory(tempDir);
+                tempFile = Path.Combine(tempDir, fileName);
+                await File.WriteAllBytesAsync(tempFile, bytes);
+            });
 
-            var tempDir = Path.Combine(Path.GetTempPath(), "PaymentModuleReceipts");
-            Directory.CreateDirectory(tempDir);
-            var tempFile = Path.Combine(tempDir, fileName);
-            await File.WriteAllBytesAsync(tempFile, bytes);
-
-            App.Log($"Открыт файл чека платежа #{_payment.Id}: {fileName}");
             Process.Start(new ProcessStartInfo(tempFile) { UseShellExecute = true });
         }
         catch (Exception ex)
         {
             MessageBox.Show(ex.Message, "Ошибка открытия чека", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            OpenReceiptBtn.IsEnabled = true;
         }
     }
 
@@ -105,9 +121,8 @@ public partial class PaymentItem : UserControl
             await MainWindow.Instance.RunWithLoadingAsync(async () =>
             {
                 await PaymentContext.VerifyAsync(_payment.Id, true);
-                App.Log($"Подтвержден платеж #{_payment.Id} ({_payment.Amount:F2} руб.)");
-                await _onChanged();
-            }, "Подтверждение платежа...");
+            });
+            await _onChanged();
         }
         catch (Exception ex)
         {
@@ -117,14 +132,22 @@ public partial class PaymentItem : UserControl
 
     private async void DeleteBtn_Click(object sender, RoutedEventArgs e)
     {
+        var confirm = MessageBox.Show(
+            "Удалить этот платёж и прикреплённый чек?",
+            "Подтверждение",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes)
+            return;
+
         try
         {
             await MainWindow.Instance.RunWithLoadingAsync(async () =>
             {
                 await PaymentContext.DeleteAsync(_payment.Id);
-                App.Log($"Удален платеж #{_payment.Id} ({_payment.Amount:F2} руб.)");
-                await _onChanged();
-            }, "Удаление платежа...");
+            });
+            await _onChanged();
         }
         catch (Exception ex)
         {

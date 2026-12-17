@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
@@ -34,11 +33,6 @@ public class AuthController : ControllerBase
         _directory = directory;
     }
 
-    /// <summary>
-    /// Метод для аутентификации сотрудников и студентов, проживающих в общежитии
-    /// </summary>
-    /// <param name="dto">Почта (логин) и пароль пользователя</param>
-    /// <returns>JWT токен или код ошибки</returns>
     [HttpPost("login")]
     [AllowAnonymous]
     public async Task<IActionResult> Login(LoginDto dto)
@@ -56,33 +50,47 @@ public class AuthController : ControllerBase
         }
         else
         {
-            var empResult = await TryLoginEmployeeAsync(dto.Login, dto.Password);
-            if (empResult.Success)
-            {
-                externalUserId = empResult.IdUser;
-                fullName = empResult.FullName;
-                position = empResult.Position;
-                detectedRoleCode = position?.Trim().ToLower() switch
-                {
-                    "администратор" => "admin",
-                    "бухгалтер" => "accountant",
-                    _ => null
-                };
+            var empTask = TryLoginEmployeeAsync(dto.Login, dto.Password);
+            var studTask = TryLoginStudentAsync(dto.Login, dto.Password);
 
-                if (detectedRoleCode is null)
+            var firstFinished = await Task.WhenAny(empTask, studTask);
+
+            if (firstFinished == empTask)
+            {
+                var empResult = await empTask;
+                if (empResult.Success)
                 {
-                    Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] Отказ во входе ({dto.Login}): нет доступа для должности «{position}»");
-                    return StatusCode(StatusCodes.Status403Forbidden, $"Нет доступа для должности «{position}».");
+                    var empError = ApplyEmployeeLogin(empResult, out externalUserId, out fullName, out position, out detectedRoleCode);
+                    if (empError != null) return empError;
+                }
+                else
+                {
+                    var studResult = await studTask;
+                    if (studResult.ForbiddenMessage != null)
+                        return StatusCode(StatusCodes.Status403Forbidden, studResult.ForbiddenMessage);
+
+                    if (studResult.Success)
+                    {
+                        externalUserId = studResult.IdUser;
+                        fullName = studResult.FullName;
+                        position = "Студент";
+                        detectedRoleCode = "student";
+                    }
+                    else if (empResult.ServiceUnavailable && studResult.ServiceUnavailable)
+                    {
+                        return StatusCode(StatusCodes.Status503ServiceUnavailable, "Внешние сервисы авторизации недоступны.");
+                    }
+                    else
+                    {
+                        return Unauthorized("Неверный логин или пароль.");
+                    }
                 }
             }
             else
             {
-                var studResult = await TryLoginStudentAsync(dto.Login, dto.Password);
+                var studResult = await studTask;
                 if (studResult.ForbiddenMessage != null)
-                {
-                    Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] Отказ во входе ({dto.Login}): {studResult.ForbiddenMessage}");
                     return StatusCode(StatusCodes.Status403Forbidden, studResult.ForbiddenMessage);
-                }
 
                 if (studResult.Success)
                 {
@@ -91,15 +99,22 @@ public class AuthController : ControllerBase
                     position = "Студент";
                     detectedRoleCode = "student";
                 }
-                else if (empResult.ServiceUnavailable && studResult.ServiceUnavailable)
-                {
-                    Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] Ошибка входа ({dto.Login}): внешние сервисы недоступны");
-                    return StatusCode(StatusCodes.Status503ServiceUnavailable, "Внешние сервисы авторизации недоступны.");
-                }
                 else
                 {
-                    Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] Неудачный вход ({dto.Login}): неверный логин или пароль");
-                    return Unauthorized("Неверный логин или пароль.");
+                    var empResult = await empTask;
+                    if (empResult.Success)
+                    {
+                        var empError = ApplyEmployeeLogin(empResult, out externalUserId, out fullName, out position, out detectedRoleCode);
+                        if (empError != null) return empError;
+                    }
+                    else if (empResult.ServiceUnavailable && studResult.ServiceUnavailable)
+                    {
+                        return StatusCode(StatusCodes.Status503ServiceUnavailable, "Внешние сервисы авторизации недоступны.");
+                    }
+                    else
+                    {
+                        return Unauthorized("Неверный логин или пароль.");
+                    }
                 }
             }
         }
@@ -140,23 +155,39 @@ public class AuthController : ControllerBase
 
             _db.Users.Add(user);
             await _db.SaveChangesAsync();
-            Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] Автосоздание пользователя: {user.IdUser} (роль: {role.Code}, жилец: {residentId?.ToString() ?? "нет"})");
         }
         else if (user.IsActive != true)
         {
-            Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] Отказ во входе ({user.IdUser}): пользователь отключен");
             return StatusCode(StatusCodes.Status403Forbidden, "Пользователь отключен.");
         }
 
         var (token, expiresAt) = _jwt.Generate(user, fullName, position);
-        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] Успешный вход: {user.IdUser} ({fullName ?? "без ФИО"}, {user.Role.Code})");
         return Ok(new AuthResponseDto(token, expiresAt, user.IdUser, user.Role.Code, user.ResidentId, fullName, position));
     }
 
-    /// <summary>
-    /// Метод для получения данных текущего авторизованного пользователя
-    /// </summary>
-    /// <returns>Информация о пользователе из JWT токена</returns>
+    private IActionResult? ApplyEmployeeLogin(
+        (bool Success, bool ServiceUnavailable, string? IdUser, string? FullName, string? Position) empResult,
+        out string? externalUserId,
+        out string? fullName,
+        out string? position,
+        out string? detectedRoleCode)
+    {
+        externalUserId = empResult.IdUser;
+        fullName = empResult.FullName;
+        position = empResult.Position;
+        detectedRoleCode = position?.Trim().ToLower() switch
+        {
+            "администратор" => "admin",
+            "бухгалтер" => "accountant",
+            _ => null
+        };
+
+        if (detectedRoleCode is null)
+            return StatusCode(StatusCodes.Status403Forbidden, $"Нет доступа для должности «{position}».");
+
+        return null;
+    }
+
     [HttpGet("me")]
     [Authorize]
     public IActionResult Me()
@@ -191,7 +222,7 @@ public class AuthController : ControllerBase
             var position = ReadField(doc.RootElement, "position");
             return (true, false, idUser, fullName, position);
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             return (false, true, null, null, null);
         }
@@ -222,7 +253,7 @@ public class AuthController : ControllerBase
             var fullName = ReadField(doc.RootElement, "fullName", "full_name");
             return (true, false, null, idUser, fullName);
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             return (false, true, null, null, null);
         }

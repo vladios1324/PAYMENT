@@ -14,13 +14,19 @@ public record ExternalPersonInfo(
 
 public class ExternalDirectoryService
 {
+    private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(20);
+    private static readonly TimeSpan FailureCooldown = TimeSpan.FromMinutes(1);
+
     private readonly IConfiguration _config;
     private readonly IHttpClientFactory _httpFactory;
-    private readonly SemaphoreSlim _lock = new(1, 1);
+    private readonly SemaphoreSlim _employeesLock = new(1, 1);
+    private readonly SemaphoreSlim _studentsLock = new(1, 1);
 
-    private Dictionary<string, string> _namesCache = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> _employeeNamesCache = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, ExternalPersonInfo> _studentsCache = new(StringComparer.OrdinalIgnoreCase);
-    private DateTime _cacheExpiresAt = DateTime.MinValue;
+
+    private DateTime _employeesExpiresAt = DateTime.MinValue;
+    private DateTime _studentsExpiresAt = DateTime.MinValue;
 
     public ExternalDirectoryService(IConfiguration config, IHttpClientFactory httpFactory)
     {
@@ -28,58 +34,104 @@ public class ExternalDirectoryService
         _httpFactory = httpFactory;
     }
 
+    public async Task WarmUpAsync()
+    {
+        try
+        {
+            await Task.WhenAll(
+                EnsureEmployeesLoadedAsync(forceRefresh: false),
+                EnsureStudentsLoadedAsync(forceRefresh: false));
+        }
+        catch
+        {
+            // Фоновый прогрев не должен ронять сервер
+        }
+    }
+
     public async Task<Dictionary<string, string>> GetAllNamesAsync(bool forceRefresh = false)
     {
-        await EnsureCacheLoadedAsync(forceRefresh);
-        return _namesCache;
+        await Task.WhenAll(
+            EnsureEmployeesLoadedAsync(forceRefresh),
+            EnsureStudentsLoadedAsync(forceRefresh));
+
+        var combined = new Dictionary<string, string>(_employeeNamesCache, StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, st) in _studentsCache)
+        {
+            if (!string.IsNullOrWhiteSpace(st.FullName))
+                combined[id] = st.FullName;
+        }
+        return combined;
     }
 
     public async Task<Dictionary<string, ExternalPersonInfo>> GetDormitoryStudentsMapAsync(bool forceRefresh = false)
     {
-        await EnsureCacheLoadedAsync(forceRefresh);
+        await EnsureStudentsLoadedAsync(forceRefresh);
         return _studentsCache;
     }
 
-    private async Task EnsureCacheLoadedAsync(bool forceRefresh)
+    private async Task EnsureEmployeesLoadedAsync(bool forceRefresh)
     {
-        if (!forceRefresh && DateTime.UtcNow < _cacheExpiresAt && (_namesCache.Count > 0 || _studentsCache.Count > 0))
+        if (!forceRefresh && DateTime.UtcNow < _employeesExpiresAt)
             return;
 
-        await _lock.WaitAsync();
+        await _employeesLock.WaitAsync();
         try
         {
-            if (!forceRefresh && DateTime.UtcNow < _cacheExpiresAt && (_namesCache.Count > 0 || _studentsCache.Count > 0))
+            if (!forceRefresh && DateTime.UtcNow < _employeesExpiresAt)
                 return;
 
-            var freshNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var freshStudents = new Dictionary<string, ExternalPersonInfo>(StringComparer.OrdinalIgnoreCase);
-
             var employees = await FetchEmployeesAsync();
-            foreach (var emp in employees)
+            if (employees.Count > 0)
             {
-                if (!string.IsNullOrWhiteSpace(emp.FullName))
-                    freshNames[emp.IdUser] = emp.FullName;
+                var fresh = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var emp in employees)
+                {
+                    if (!string.IsNullOrWhiteSpace(emp.FullName))
+                        fresh[emp.IdUser] = emp.FullName;
+                }
+                _employeeNamesCache = fresh;
+                _employeesExpiresAt = DateTime.UtcNow.Add(CacheDuration);
             }
-
-            var students = await FetchDormitoryStudentsAsync();
-            foreach (var st in students)
+            else
             {
-                freshStudents[st.IdUser] = st;
-                if (!string.IsNullOrWhiteSpace(st.FullName))
-                    freshNames[st.IdUser] = st.FullName;
+                _employeesExpiresAt = DateTime.UtcNow.Add(FailureCooldown);
             }
-
-            if (freshNames.Count > 0)
-                _namesCache = freshNames;
-            if (freshStudents.Count > 0)
-                _studentsCache = freshStudents;
-
-            if (freshNames.Count > 0 || freshStudents.Count > 0)
-                _cacheExpiresAt = DateTime.UtcNow.AddMinutes(5);
         }
         finally
         {
-            _lock.Release();
+            _employeesLock.Release();
+        }
+    }
+
+    private async Task EnsureStudentsLoadedAsync(bool forceRefresh)
+    {
+        if (!forceRefresh && DateTime.UtcNow < _studentsExpiresAt)
+            return;
+
+        await _studentsLock.WaitAsync();
+        try
+        {
+            if (!forceRefresh && DateTime.UtcNow < _studentsExpiresAt)
+                return;
+
+            var students = await FetchDormitoryStudentsAsync();
+            if (students.Count > 0)
+            {
+                var fresh = new Dictionary<string, ExternalPersonInfo>(StringComparer.OrdinalIgnoreCase);
+                foreach (var st in students)
+                    fresh[st.IdUser] = st;
+
+                _studentsCache = fresh;
+                _studentsExpiresAt = DateTime.UtcNow.Add(CacheDuration);
+            }
+            else
+            {
+                _studentsExpiresAt = DateTime.UtcNow.Add(FailureCooldown);
+            }
+        }
+        finally
+        {
+            _studentsLock.Release();
         }
     }
 
@@ -108,39 +160,52 @@ public class ExternalDirectoryService
             ["Бухгалтер"] = "accountant"
         };
 
-        foreach (var (position, roleCode) in positionToRole)
-        {
-            try
-            {
-                var url = $"{endpoint}?position={Uri.EscapeDataString(position)}";
-                using var req = new HttpRequestMessage(HttpMethod.Get, url);
-                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var tasks = positionToRole.Select(kv => FetchEmployeesByPositionAsync(client, endpoint, token, kv.Key, kv.Value));
+        var results = await Task.WhenAll(tasks);
 
-                var resp = await client.SendAsync(req);
-                if (!resp.IsSuccessStatusCode) continue;
-
-                using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync());
-                if (doc.RootElement.ValueKind != JsonValueKind.Array) continue;
-
-                foreach (var el in doc.RootElement.EnumerateArray())
-                {
-                    var rawId = ReadField(el, "employeeId", "employee_id", "userId", "id");
-                    if (string.IsNullOrWhiteSpace(rawId)) continue;
-
-                    var idUser = rawId.StartsWith("empl_", StringComparison.OrdinalIgnoreCase)
-                        ? rawId
-                        : $"empl_{rawId}";
-
-                    var fullName = ReadField(el, "fullName", "full_name");
-                    list.Add(new ExternalPersonInfo(idUser, roleCode, fullName));
-                }
-            }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-            {
-            }
-        }
+        foreach (var batch in results)
+            list.AddRange(batch);
 
         return list;
+    }
+
+    private static async Task<List<ExternalPersonInfo>> FetchEmployeesByPositionAsync(
+        HttpClient client,
+        string endpoint,
+        string token,
+        string position,
+        string roleCode)
+    {
+        var result = new List<ExternalPersonInfo>();
+        try
+        {
+            var url = $"{endpoint}?position={Uri.EscapeDataString(position)}";
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+            var resp = await client.SendAsync(req);
+            if (!resp.IsSuccessStatusCode) return result;
+
+            using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync());
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return result;
+
+            foreach (var el in doc.RootElement.EnumerateArray())
+            {
+                var rawId = ReadField(el, "employeeId", "employee_id", "userId", "id");
+                if (string.IsNullOrWhiteSpace(rawId)) continue;
+
+                var idUser = rawId.StartsWith("empl_", StringComparison.OrdinalIgnoreCase)
+                    ? rawId
+                    : $"empl_{rawId}";
+
+                var fullName = ReadField(el, "fullName", "full_name");
+                result.Add(new ExternalPersonInfo(idUser, roleCode, fullName));
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+        }
+        return result;
     }
 
     public async Task<List<ExternalPersonInfo>> FetchDormitoryStudentsAsync()

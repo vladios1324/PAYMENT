@@ -1,5 +1,5 @@
-using System.Diagnostics;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -38,7 +38,6 @@ public class PaymentsController : ControllerBase
     {
         var names = await _directory.GetAllNamesAsync();
         var payments = await _db.Payments.OrderByDescending(p => p.CreatedAt).ToListAsync();
-        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр всех платежей (всего: {payments.Count})");
         return Ok(MapPayments(payments, names));
     }
 
@@ -54,7 +53,6 @@ public class PaymentsController : ControllerBase
             .Where(p => p.ResidentId == residentId)
             .OrderByDescending(p => p.CreatedAt)
             .ToListAsync();
-        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр платежей жильца #{residentId} (всего: {payments.Count})");
         return Ok(MapPayments(payments, names));
     }
 
@@ -67,35 +65,21 @@ public class PaymentsController : ControllerBase
             .Where(p => !p.IsVerified)
             .OrderBy(p => p.CreatedAt)
             .ToListAsync();
-        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр неподтвержденных платежей (всего: {payments.Count})");
         return Ok(MapPayments(payments, names));
     }
 
-    [HttpPost("submit-receipt")]
+    /// <summary>
+    /// Шаг 1: загрузка и распознавание чека через GigaChat без сохранения платежа в БД (предпросмотр)
+    /// </summary>
+    [HttpPost("recognize-receipt")]
     [Authorize(Roles = "admin,accountant,student")]
     [RequestSizeLimit(10 * 1024 * 1024)]
     [Consumes("multipart/form-data")]
-    public async Task<IActionResult> SubmitReceipt(
-        [FromForm] SubmitReceiptRequest request,
+    public async Task<IActionResult> RecognizeReceipt(
+        [FromForm] RecognizeReceiptRequest request,
         CancellationToken ct)
     {
         var file = request.File;
-        var residentId = request.ResidentId;
-
-        uint targetResidentId;
-        if (User.IsInRole("student"))
-        {
-            var claimVal = User.FindFirstValue("resident_id");
-            if (!uint.TryParse(claimVal, out targetResidentId))
-                return Forbid();
-        }
-        else
-        {
-            if (!residentId.HasValue || residentId.Value == 0)
-                return BadRequest("Укажите жильца.");
-            targetResidentId = residentId.Value;
-        }
-
         if (file is null || file.Length == 0)
             return BadRequest("Файл чека не передан.");
 
@@ -106,10 +90,29 @@ public class PaymentsController : ControllerBase
         if (string.IsNullOrWhiteSpace(ext) || !AllowedExtensions.Contains(ext))
             return BadRequest("Допустимы только файлы форматов PDF, JPG, PNG или WEBP.");
 
+        // Проверка 1: дубликат по SHA-256 хэшу файла (до вызова GigaChat)
+        string fileHash;
+        await using (var hashStream = file.OpenReadStream())
+        {
+            var hashBytes = await SHA256.HashDataAsync(hashStream, ct);
+            fileHash = Convert.ToHexString(hashBytes).ToLowerInvariant();
+        }
+
+        var hashUrlPrefix = $"/api/payments/receipts/{fileHash}_";
+        var duplicateByFile = await _db.Payments
+            .AsNoTracking()
+            .AnyAsync(p =>
+                (!request.ExcludePaymentId.HasValue || p.Id != request.ExcludePaymentId.Value) &&
+                p.ReceiptUrl != null &&
+                p.ReceiptUrl.StartsWith(hashUrlPrefix), ct);
+
+        if (duplicateByFile)
+            return Conflict("Этот файл чека уже был загружен ранее. Повторная отправка одного и того же чека запрещена.");
+
         var uploadsDir = GetReceiptsDirectory();
         Directory.CreateDirectory(uploadsDir);
 
-        var safeFileName = $"{DateTime.UtcNow:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}{ext.ToLowerInvariant()}";
+        var safeFileName = $"{fileHash}_{DateTime.UtcNow:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}{ext.ToLowerInvariant()}";
         var fullPath = Path.Combine(uploadsDir, safeFileName);
 
         await using (var stream = new FileStream(fullPath, FileMode.Create, FileAccess.Write))
@@ -126,7 +129,6 @@ public class PaymentsController : ControllerBase
         {
             if (System.IO.File.Exists(fullPath))
                 System.IO.File.Delete(fullPath);
-            Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Ошибка распознавания чека через GigaChat (жилец #{targetResidentId}): {ex.Message}");
             return StatusCode(502, $"Не удалось распознать чек через GigaChat: {ex.Message}");
         }
 
@@ -137,21 +139,91 @@ public class PaymentsController : ControllerBase
             return BadRequest("GigaChat не смог определить сумму платежа на чеке. Проверьте файл и попробуйте снова.");
         }
 
+        // Проверка 2: дубликат по номеру чека (СУИП / СБП ID / УПНО)
+        var normalizedReceiptNumber = NormalizeReceiptNumber(parsed.ReceiptNumber);
+        if (!string.IsNullOrEmpty(normalizedReceiptNumber))
+        {
+            var duplicateByNumber = await ExistsReceiptNumberAsync(normalizedReceiptNumber, request.ExcludePaymentId, ct);
+            if (duplicateByNumber)
+            {
+                if (System.IO.File.Exists(fullPath))
+                    System.IO.File.Delete(fullPath);
+                return Conflict($"Чек с номером {normalizedReceiptNumber} уже был загружен ранее. Повторная отправка запрещена.");
+            }
+        }
+
+        return Ok(new RecognizedReceiptPreviewDto(
+            parsed.Amount,
+            parsed.ServiceRecipient,
+            parsed.PaymentPurpose,
+            normalizedReceiptNumber ?? parsed.ReceiptNumber,
+            $"/api/payments/receipts/{safeFileName}"));
+    }
+
+    /// <summary>
+    /// Шаг 2: подтверждение и отправка ранее распознанного чека на проверку бухгалтеру
+    /// </summary>
+    [HttpPost("confirm-receipt")]
+    [Authorize(Roles = "admin,accountant,student")]
+    public async Task<IActionResult> ConfirmReceipt([FromBody] ConfirmReceiptDto dto, CancellationToken ct)
+    {
+        uint targetResidentId;
+        if (User.IsInRole("student"))
+        {
+            var claimVal = User.FindFirstValue("resident_id");
+            if (!uint.TryParse(claimVal, out targetResidentId))
+                return Forbid();
+        }
+        else
+        {
+            if (!dto.ResidentId.HasValue || dto.ResidentId.Value == 0)
+                return BadRequest("Укажите жильца.");
+            targetResidentId = dto.ResidentId.Value;
+        }
+
+        if (dto.Amount <= 0)
+            return BadRequest("Сумма платежа должна быть больше нуля.");
+
+        var safeFileName = ExtractSafeFileName(dto.ReceiptUrl);
+        if (string.IsNullOrWhiteSpace(safeFileName))
+            return BadRequest("Некорректная ссылка на файл чека.");
+
+        var fullPath = Path.Combine(GetReceiptsDirectory(), safeFileName);
+        if (!System.IO.File.Exists(fullPath))
+            return BadRequest("Файл чека не найден на сервере. Повторите распознавание.");
+
+        var hashPrefix = ExtractHashPrefix(safeFileName);
+        if (hashPrefix != null)
+        {
+            var duplicateByFile = await _db.Payments
+                .AsNoTracking()
+                .AnyAsync(p => p.ReceiptUrl != null && p.ReceiptUrl.StartsWith($"/api/payments/receipts/{hashPrefix}_"), ct);
+
+            if (duplicateByFile)
+                return Conflict("Этот файл чека уже был отправлен ранее.");
+        }
+
+        var normalizedReceiptNumber = NormalizeReceiptNumber(dto.ReceiptNumber);
+        if (!string.IsNullOrEmpty(normalizedReceiptNumber))
+        {
+            if (await ExistsReceiptNumberAsync(normalizedReceiptNumber, null, ct))
+                return Conflict($"Чек с номером {normalizedReceiptNumber} уже был отправлен ранее.");
+        }
+
         var entity = new Payment
         {
             ResidentId = targetResidentId,
             ChargeId = null,
-            Amount = parsed.Amount,
-            ServiceRecipient = parsed.ServiceRecipient,
-            PaymentPurpose = parsed.PaymentPurpose,
-            ReceiptNumber = parsed.ReceiptNumber,
+            Amount = dto.Amount,
+            ServiceRecipient = dto.ServiceRecipient,
+            PaymentPurpose = dto.PaymentPurpose,
+            ReceiptNumber = normalizedReceiptNumber ?? dto.ReceiptNumber,
             ReceiptUrl = $"/api/payments/receipts/{safeFileName}",
             IsVerified = false
         };
 
         _db.Payments.Add(entity);
         await _db.SaveChangesAsync(ct);
-        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Загружен и распознан чек (GigaChat): платеж #{entity.Id}, жилец #{entity.ResidentId}, сумма {entity.Amount:F2} руб., файл {safeFileName}");
 
         return CreatedAtAction(nameof(GetByResident), new { residentId = entity.ResidentId }, new
         {
@@ -169,34 +241,82 @@ public class PaymentsController : ControllerBase
         });
     }
 
-    [HttpPost("upload-receipt")]
+    /// <summary>
+    /// Замена чека у ранее отправленного неподтверждённого платежа
+    /// </summary>
+    [HttpPut("{id:long}/receipt")]
     [Authorize(Roles = "admin,accountant,student")]
-    [RequestSizeLimit(10 * 1024 * 1024)]
-    public async Task<IActionResult> UploadReceipt(IFormFile? file)
+    public async Task<IActionResult> UpdateReceipt(ulong id, [FromBody] ConfirmReceiptDto dto, CancellationToken ct)
     {
-        if (file is null || file.Length == 0)
-            return BadRequest("Файл чека не передан.");
+        var entity = await _db.Payments.FindAsync(new object[] { id }, ct);
+        if (entity is null)
+            return NotFound("Платеж не найден.");
 
-        if (file.Length > 10 * 1024 * 1024)
-            return BadRequest("Размер файла не должен превышать 10 МБ.");
+        if (IsForbiddenForStudent(entity.ResidentId))
+            return Forbid();
 
-        var ext = Path.GetExtension(file.FileName);
-        if (string.IsNullOrWhiteSpace(ext) || !AllowedExtensions.Contains(ext))
-            return BadRequest("Допустимы только файлы форматов JPG, PNG, WEBP или PDF.");
+        if (entity.IsVerified)
+            return BadRequest("Нельзя изменить чек у уже подтверждённого платежа.");
 
-        var uploadsDir = GetReceiptsDirectory();
-        Directory.CreateDirectory(uploadsDir);
+        if (dto.Amount <= 0)
+            return BadRequest("Сумма платежа должна быть больше нуля.");
 
-        var safeFileName = $"{DateTime.UtcNow:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}{ext.ToLowerInvariant()}";
-        var fullPath = Path.Combine(uploadsDir, safeFileName);
+        var safeFileName = ExtractSafeFileName(dto.ReceiptUrl);
+        if (string.IsNullOrWhiteSpace(safeFileName))
+            return BadRequest("Некорректная ссылка на файл чека.");
 
-        await using (var stream = new FileStream(fullPath, FileMode.Create, FileAccess.Write))
+        var fullPath = Path.Combine(GetReceiptsDirectory(), safeFileName);
+        if (!System.IO.File.Exists(fullPath))
+            return BadRequest("Файл чека не найден на сервере. Повторите распознавание.");
+
+        var hashPrefix = ExtractHashPrefix(safeFileName);
+        if (hashPrefix != null)
         {
-            await file.CopyToAsync(stream);
+            var duplicateByFile = await _db.Payments
+                .AsNoTracking()
+                .AnyAsync(p => p.Id != entity.Id && p.ReceiptUrl != null && p.ReceiptUrl.StartsWith($"/api/payments/receipts/{hashPrefix}_"), ct);
+
+            if (duplicateByFile)
+                return Conflict("Этот файл чека уже используется в другом платеже.");
         }
 
-        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Загружен файл чека: {safeFileName}");
-        return Ok(new ReceiptUploadResultDto($"/api/payments/receipts/{safeFileName}", safeFileName));
+        var normalizedReceiptNumber = NormalizeReceiptNumber(dto.ReceiptNumber);
+        if (!string.IsNullOrEmpty(normalizedReceiptNumber))
+        {
+            if (await ExistsReceiptNumberAsync(normalizedReceiptNumber, entity.Id, ct))
+                return Conflict($"Чек с номером {normalizedReceiptNumber} уже используется в другом платеже.");
+        }
+
+        var oldReceiptUrl = entity.ReceiptUrl;
+
+        if (!User.IsInRole("student") && dto.ResidentId.HasValue && dto.ResidentId.Value > 0)
+            entity.ResidentId = dto.ResidentId.Value;
+
+        entity.Amount = dto.Amount;
+        entity.ServiceRecipient = dto.ServiceRecipient;
+        entity.PaymentPurpose = dto.PaymentPurpose;
+        entity.ReceiptNumber = normalizedReceiptNumber ?? dto.ReceiptNumber;
+        entity.ReceiptUrl = $"/api/payments/receipts/{safeFileName}";
+
+        await _db.SaveChangesAsync(ct);
+
+        if (!string.Equals(oldReceiptUrl, entity.ReceiptUrl, StringComparison.OrdinalIgnoreCase))
+            await TryDeleteReceiptFileIfUnusedAsync(oldReceiptUrl, entity.Id, ct);
+
+        return Ok(new
+        {
+            entity.Id,
+            entity.ResidentId,
+            entity.ChargeId,
+            entity.Amount,
+            entity.ServiceRecipient,
+            entity.PaymentPurpose,
+            entity.ReceiptNumber,
+            entity.ReceiptUrl,
+            entity.IsVerified,
+            entity.VerifiedByUserId,
+            entity.CreatedAt
+        });
     }
 
     [HttpGet("receipts/{fileName}")]
@@ -221,16 +341,22 @@ public class PaymentsController : ControllerBase
             _ => "application/octet-stream"
         };
 
-        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Просмотр файла чека: {safeName}");
         return PhysicalFile(fullPath, contentType, safeName, enableRangeProcessing: true);
     }
 
     [HttpPost]
     [Authorize(Roles = "admin,accountant,student")]
-    public async Task<IActionResult> Create(PaymentDto dto)
+    public async Task<IActionResult> Create(PaymentDto dto, CancellationToken ct)
     {
         if (IsForbiddenForStudent(dto.ResidentId))
             return Forbid();
+
+        var normalizedReceiptNumber = NormalizeReceiptNumber(dto.ReceiptNumber);
+        if (!string.IsNullOrEmpty(normalizedReceiptNumber))
+        {
+            if (await ExistsReceiptNumberAsync(normalizedReceiptNumber, null, ct))
+                return Conflict($"Чек с номером {normalizedReceiptNumber} уже существует в системе.");
+        }
 
         var entity = new Payment
         {
@@ -239,14 +365,13 @@ public class PaymentsController : ControllerBase
             Amount = dto.Amount,
             ServiceRecipient = dto.ServiceRecipient,
             PaymentPurpose = dto.PaymentPurpose,
-            ReceiptNumber = dto.ReceiptNumber,
+            ReceiptNumber = normalizedReceiptNumber ?? dto.ReceiptNumber,
             ReceiptUrl = dto.ReceiptUrl,
             IsVerified = false
         };
 
         _db.Payments.Add(entity);
-        await _db.SaveChangesAsync();
-        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Создан платеж #{entity.Id} для жильца #{entity.ResidentId} на сумму {entity.Amount:F2} руб.");
+        await _db.SaveChangesAsync(ct);
         return CreatedAtAction(nameof(GetByResident), new { residentId = entity.ResidentId }, entity);
     }
 
@@ -262,22 +387,92 @@ public class PaymentsController : ControllerBase
         entity.VerifiedByUserId = dto.VerifiedByUserId;
         await _db.SaveChangesAsync();
 
-        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Изменен статус платежа #{entity.Id}: {(entity.IsVerified ? "Подтвержден" : "Отклонен")}");
         return Ok(new { entity.Id, entity.IsVerified, entity.VerifiedByUserId });
     }
 
     [HttpDelete("{id:long}")]
-    [Authorize(Roles = "admin,accountant")]
-    public async Task<IActionResult> Delete(ulong id)
+    [Authorize(Roles = "admin,accountant,student")]
+    public async Task<IActionResult> Delete(ulong id, CancellationToken ct)
     {
-        var entity = await _db.Payments.FindAsync(id);
+        var entity = await _db.Payments.FindAsync(new object[] { id }, ct);
         if (entity is null)
             return NotFound("Платеж не найден.");
 
+        if (User.IsInRole("student"))
+        {
+            if (IsForbiddenForStudent(entity.ResidentId))
+                return Forbid();
+            if (entity.IsVerified)
+                return BadRequest("Нельзя удалить уже подтверждённый платёж.");
+        }
+
+        var oldReceiptUrl = entity.ReceiptUrl;
         _db.Payments.Remove(entity);
-        await _db.SaveChangesAsync();
-        Trace.WriteLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] [{CurrentUser()}] Удален платеж #{id} (жилец #{entity.ResidentId}, сумма {entity.Amount:F2} руб.)");
+        await _db.SaveChangesAsync(ct);
+
+        await TryDeleteReceiptFileIfUnusedAsync(oldReceiptUrl, id, ct);
         return NoContent();
+    }
+
+    private async Task<bool> ExistsReceiptNumberAsync(string normalizedNumber, ulong? excludePaymentId, CancellationToken ct)
+    {
+        var query = _db.Payments
+            .AsNoTracking()
+            .Where(p => p.ReceiptNumber != null && p.ReceiptNumber != "");
+
+        if (excludePaymentId.HasValue)
+            query = query.Where(p => p.Id != excludePaymentId.Value);
+
+        var existingNumbers = await query.Select(p => p.ReceiptNumber!).ToListAsync(ct);
+        return existingNumbers.Any(n =>
+            string.Equals(NormalizeReceiptNumber(n), normalizedNumber, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task TryDeleteReceiptFileIfUnusedAsync(string? receiptUrl, ulong? excludePaymentId, CancellationToken ct)
+    {
+        var safeName = ExtractSafeFileName(receiptUrl);
+        if (string.IsNullOrWhiteSpace(safeName))
+            return;
+
+        var stillUsed = await _db.Payments
+            .AsNoTracking()
+            .AnyAsync(p =>
+                (!excludePaymentId.HasValue || p.Id != excludePaymentId.Value) &&
+                p.ReceiptUrl == receiptUrl, ct);
+
+        if (stillUsed)
+            return;
+
+        var fullPath = Path.Combine(GetReceiptsDirectory(), safeName);
+        if (System.IO.File.Exists(fullPath))
+        {
+            try { System.IO.File.Delete(fullPath); }
+            catch { /* не блокируем ответ при ошибке удаления файла */ }
+        }
+    }
+
+    private static string? ExtractSafeFileName(string? receiptUrl)
+    {
+        if (string.IsNullOrWhiteSpace(receiptUrl))
+            return null;
+        return Path.GetFileName(receiptUrl.Trim());
+    }
+
+    private static string? ExtractHashPrefix(string safeFileName)
+    {
+        var idx = safeFileName.IndexOf('_');
+        if (idx == 64)
+            return safeFileName[..64];
+        return null;
+    }
+
+    private static string? NormalizeReceiptNumber(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        var cleaned = new string(value.Where(c => !char.IsWhiteSpace(c)).ToArray()).ToUpperInvariant();
+        return cleaned.Length > 0 ? cleaned : null;
     }
 
     private static IEnumerable<object> MapPayments(List<Payment> payments, Dictionary<string, string> names)
@@ -302,8 +497,6 @@ public class PaymentsController : ControllerBase
     private static string GetReceiptsDirectory() =>
         Path.Combine(AppContext.BaseDirectory, "uploads", "receipts");
 
-    private string CurrentUser() => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "Гость";
-
     private bool IsForbiddenForStudent(uint targetResidentId)
     {
         if (!User.IsInRole("student"))
@@ -313,8 +506,23 @@ public class PaymentsController : ControllerBase
     }
 }
 
-public class SubmitReceiptRequest
+public class RecognizeReceiptRequest
 {
     public IFormFile? File { get; set; }
-    public uint? ResidentId { get; set; }
+    public ulong? ExcludePaymentId { get; set; }
 }
+
+public record RecognizedReceiptPreviewDto(
+    decimal Amount,
+    string? ServiceRecipient,
+    string? PaymentPurpose,
+    string? ReceiptNumber,
+    string ReceiptUrl);
+
+public record ConfirmReceiptDto(
+    uint? ResidentId,
+    decimal Amount,
+    string? ServiceRecipient,
+    string? PaymentPurpose,
+    string? ReceiptNumber,
+    string ReceiptUrl);

@@ -3,11 +3,11 @@
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       Background="{StaticResource PageBg}">
     <Grid>
-        <Border Width="480" VerticalAlignment="Center" HorizontalAlignment="Center"
+        <Border Width="500" VerticalAlignment="Center" HorizontalAlignment="Center"
                 Background="White" BorderBrush="{StaticResource BorderBrushMain}" BorderThickness="1" CornerRadius="10" Padding="24">
             <StackPanel>
-                <TextBlock Text="Загрузка чека об оплате" FontSize="18" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,6"/>
-                <TextBlock Text="Загрузите PDF или фото чека из банковского приложения — GigaChat автоматически распознает сумму, ФИО, назначение платежа и номер чека."
+                <TextBlock x:Name="PageTitleText" Text="Загрузка чека об оплате" FontSize="18" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,6"/>
+                <TextBlock Text="Выберите PDF или фото чека, нажмите «Распознать чек», проверьте распознанные данные и нажмите «Отправить»."
                            FontSize="12.5" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,0,0,18"/>
 
                 <StackPanel x:Name="ResidentPanel" Margin="0,0,0,14">
@@ -15,7 +15,7 @@
                     <ComboBox x:Name="ResidentCombo" DisplayMemberPath="DisplayLabel" SelectedValuePath="Id"/>
                 </StackPanel>
 
-                <Border Background="#F9FAFB" BorderBrush="{StaticResource BorderBrushMain}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,0,18">
+                <Border Background="#F9FAFB" BorderBrush="{StaticResource BorderBrushMain}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,0,14">
                     <StackPanel>
                         <TextBlock Text="Файл чека (PDF, JPG, PNG, WEBP)" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,10"/>
                         <DockPanel>
@@ -26,9 +26,23 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Блок предпросмотра распознанных данных -->
+                <Border x:Name="PreviewPanel" Background="#F0FDF4" BorderBrush="#86EFAC" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,0,0,14" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock Text="Распознанные данные чека (проверьте перед отправкой):" FontSize="12.5" FontWeight="Bold" Foreground="#166534" Margin="0,0,0,8"/>
+                        <TextBlock x:Name="PreviewAmountText" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4"/>
+                        <TextBlock x:Name="PreviewRecipientText" FontSize="12.5" Foreground="{StaticResource TextPrimary}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                        <TextBlock x:Name="PreviewPurposeText" FontSize="12.5" Foreground="{StaticResource TextPrimary}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                        <TextBlock x:Name="PreviewNumberText" FontSize="12.5" Foreground="{StaticResource TextPrimary}" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock x:Name="StatusHintText" FontSize="12.5" Foreground="{StaticResource PrimaryBrush}" Margin="0,0,0,12" Visibility="Collapsed" TextWrapping="Wrap"/>
+
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button Content="Назад" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="BackBtn_Click"/>
-                    <Button x:Name="SaveBtn" Content="Загрузить и распознать" Style="{StaticResource PrimaryBtn}" Click="SaveBtn_Click"/>
+                    <Button x:Name="RecognizeBtn" Style="{StaticResource PrimaryBtn}" Content="Распознать чек" Margin="0,0,8,0" Click="RecognizeBtn_Click"/>
+                    <Button x:Name="SendBtn" Content="Отправить" Style="{StaticResource PrimaryBtn}" Visibility="Collapsed" Click="SendBtn_Click"/>
                 </StackPanel>
             </StackPanel>
         </Border>

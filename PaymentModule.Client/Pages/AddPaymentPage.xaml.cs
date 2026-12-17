@@ -3,16 +3,27 @@ using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
 using PaymentModule.Client.Contexts;
+using PaymentModule.Client.Models;
 
 namespace PaymentModule.Client.Pages;
 
 public partial class AddPaymentPage : Page
 {
+    private readonly PaymentModel? _editingPayment;
     private string? _selectedFilePath;
+    private RecognizedReceiptModel? _recognized;
 
-    public AddPaymentPage()
+    public AddPaymentPage(PaymentModel? editingPayment = null)
     {
         InitializeComponent();
+        _editingPayment = editingPayment;
+
+        if (_editingPayment != null)
+        {
+            PageTitleText.Text = "Изменение чека";
+            SendBtn.Content = "Сохранить изменения";
+        }
+
         Loaded += async (_, _) => await LoadResidentsAsync();
     }
 
@@ -27,13 +38,16 @@ public partial class AddPaymentPage : Page
 
         try
         {
-            var residents = await MainWindow.Instance.RunWithLoadingAsync(
-                () => ResidentContext.GetAllAsync(),
-                "Загрузка списка жильцов...");
+            await MainWindow.Instance.RunWithLoadingAsync(async () =>
+            {
+                var residents = await ResidentContext.GetAllAsync();
+                ResidentCombo.ItemsSource = residents;
 
-            ResidentCombo.ItemsSource = residents;
-            if (residents.Count > 0)
-                ResidentCombo.SelectedIndex = 0;
+                if (_editingPayment != null)
+                    ResidentCombo.SelectedValue = _editingPayment.ResidentId;
+                else if (residents.Count > 0)
+                    ResidentCombo.SelectedIndex = 0;
+            });
         }
         catch (Exception ex)
         {
@@ -53,8 +67,8 @@ public partial class AddPaymentPage : Page
         {
             _selectedFilePath = dialog.FileName;
             SelectedFileText.Text = Path.GetFileName(_selectedFilePath);
-            App.Log($"Выбран файл чека: {Path.GetFileName(_selectedFilePath)}");
             ClearFileBtn.Visibility = Visibility.Visible;
+            ResetPreview();
         }
     }
 
@@ -63,10 +77,75 @@ public partial class AddPaymentPage : Page
         _selectedFilePath = null;
         SelectedFileText.Text = "Файл не выбран";
         ClearFileBtn.Visibility = Visibility.Collapsed;
+        ResetPreview();
     }
 
-    private async void SaveBtn_Click(object sender, RoutedEventArgs e)
+    private void ResetPreview()
     {
+        _recognized = null;
+        PreviewPanel.Visibility = Visibility.Collapsed;
+        SendBtn.Visibility = Visibility.Collapsed;
+        StatusHintText.Visibility = Visibility.Collapsed;
+    }
+
+    private async void RecognizeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_selectedFilePath))
+        {
+            MessageBox.Show("Выберите файл чека (PDF или фото).");
+            return;
+        }
+
+        RecognizeBtn.IsEnabled = false;
+        PickFileBtn.IsEnabled = false;
+        SendBtn.IsEnabled = false;
+        StatusHintText.Text = "GigaChat распознаёт чек, подождите несколько секунд...";
+        StatusHintText.Visibility = Visibility.Visible;
+
+        try
+        {
+            RecognizedReceiptModel? result = null;
+            await MainWindow.Instance.RunWithLoadingAsync(async () =>
+            {
+                result = await PaymentContext.RecognizeReceiptAsync(_selectedFilePath, _editingPayment?.Id);
+            });
+
+            if (result != null)
+            {
+                _recognized = result;
+                PreviewAmountText.Text = $"Сумма: {result.Amount:N2} ₽";
+                PreviewRecipientText.Text = $"Получатель услуги: {result.ServiceRecipient ?? "не указан"}";
+                PreviewPurposeText.Text = $"Назначение: {result.PaymentPurpose ?? "не указано"}";
+                PreviewNumberText.Text = $"Номер чека: {result.ReceiptNumber ?? "не указан"}";
+
+                PreviewPanel.Visibility = Visibility.Visible;
+                SendBtn.Visibility = Visibility.Visible;
+                StatusHintText.Visibility = Visibility.Collapsed;
+            }
+        }
+        catch (Exception ex)
+        {
+            ResetPreview();
+            MessageBox.Show(ex.Message, "Ошибка распознавания чека", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            RecognizeBtn.IsEnabled = true;
+            PickFileBtn.IsEnabled = true;
+            SendBtn.IsEnabled = true;
+            if (_recognized == null)
+                StatusHintText.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private async void SendBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recognized == null)
+        {
+            MessageBox.Show("Сначала распознайте чек.");
+            return;
+        }
+
         var user = ApiContext.CurrentUser;
         uint? residentId = null;
 
@@ -80,35 +159,36 @@ public partial class AddPaymentPage : Page
             residentId = selectedId;
         }
 
-        if (string.IsNullOrWhiteSpace(_selectedFilePath))
-        {
-            MessageBox.Show("Выберите файл чека (PDF или фото).");
-            return;
-        }
+        SendBtn.IsEnabled = false;
+        RecognizeBtn.IsEnabled = false;
+        PickFileBtn.IsEnabled = false;
 
         try
         {
-            var payment = await MainWindow.Instance.RunWithLoadingAsync(
-                () => PaymentContext.SubmitReceiptAsync(residentId, _selectedFilePath),
-                "GigaChat распознаёт чек...");
+            await MainWindow.Instance.RunWithLoadingAsync(async () =>
+            {
+                if (_editingPayment != null)
+                    await PaymentContext.UpdateReceiptAsync(_editingPayment.Id, residentId, _recognized);
+                else
+                    await PaymentContext.ConfirmReceiptAsync(residentId, _recognized);
+            });
 
-            App.Log($"Чек распознан (GigaChat) и отправлен: сумма {payment.Amount:F2} руб., номер {payment.ReceiptNumber ?? "не указан"}");
-            MessageBox.Show(
-                $"Чек успешно распознан и отправлен на проверку бухгалтеру!\n\n" +
-                $"Сумма: {payment.Amount:N2} ₽\n" +
-                $"Получатель услуги: {payment.ServiceRecipient ?? "не указан"}\n" +
-                $"Назначение: {payment.PaymentPurpose ?? "не указано"}\n" +
-                $"Номер чека: {payment.ReceiptNumber ?? "не указан"}",
-                "Чек распознан (GigaChat)",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            var msg = _editingPayment != null
+                ? "Чек успешно обновлён и отправлен на проверку бухгалтеру."
+                : "Чек успешно отправлен на проверку бухгалтеру!";
 
+            MessageBox.Show(msg, "Готово", MessageBoxButton.OK, MessageBoxImage.Information);
             MainWindow.Instance.OpenPage(new MainPage("Payments"));
         }
         catch (Exception ex)
         {
-            App.Log($"Ошибка распознавания чека: {ex.Message}");
-            MessageBox.Show(ex.Message, "Ошибка распознавания чека", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(ex.Message, "Ошибка отправки", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            SendBtn.IsEnabled = true;
+            RecognizeBtn.IsEnabled = true;
+            PickFileBtn.IsEnabled = true;
         }
     }
 
